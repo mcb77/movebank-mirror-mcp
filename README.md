@@ -315,6 +315,65 @@ when a daemon fits your deployment (e.g. a systemd unit or a container).
 In either mode, the tools appear in Claude's tool list as
 `mcp__movebank-mirror-mcp__list_studies`, etc.
 
+### Other clients: pi with a local model
+
+The server also works with [pi](https://github.com/earendil-works/pi), a coding agent that can
+run against a local model (e.g. llama.cpp or vLLM). pi speaks MCP over
+stdio and streamable HTTP, but not over the legacy SSE transport. So let
+pi start the server with `--stdio`.
+
+Add it to `~/.pi/agent/mcp.json` (or `.pi/mcp.json` in a project):
+
+```json
+{
+  "mcpServers": {
+    "movebank-mirror-mcp": {
+      "command": "/absolute/path/to/movebank-mirror-mcp/build/install/movebank-mirror-mcp/bin/movebank-mirror-mcp",
+      "args": ["--stdio"],
+      "env": { "MOVEBANK_MIRROR_DIR": "/var/lib/mvb" },
+      "exposure": "direct",
+      "timeout": 600
+    }
+  }
+}
+```
+
+`pi mcp add` writes the same entry except for `timeout`, which you then add
+by hand:
+
+```bash
+pi mcp add movebank-mirror-mcp --exposure direct --env MOVEBANK_MIRROR_DIR=/var/lib/mvb -- /absolute/path/to/movebank-mirror-mcp/build/install/movebank-mirror-mcp/bin/movebank-mirror-mcp --stdio
+```
+
+Check the connection, then ask questions interactively or in one shot:
+
+```bash
+pi mcp list    # movebank-mirror-mcp: connected, 12 tools (direct, global)
+pi
+pi -p --tools 'mcp__movebank_mirror_mcp__*' "How many studies are in my Movebank mirror?"
+pi -p "Draw a map of where the white storks (Ciconia) in my mirror died, and say how many deaths have no recorded site."
+```
+
+pi names the tools `mcp__movebank_mirror_mcp__<tool>`: every character
+other than letters, digits and `_` becomes `_`. `--tools` with that pattern
+leaves the model only this server's tools, which is handy for comparing
+models.
+
+Settings that matter:
+
+- `exposure: direct` declares all 12 tools to the model, as Claude Code
+  does. pi's default, `codemode`, makes the model write a script that finds
+  and calls the tools.
+- `timeout`: pi's default is 60 s per request; event queries on large
+  studies can take longer.
+- Text results over 20 KB reach the model with their middle cut out. Keep
+  `limit` moderate (the default 50 is fine).
+- `render_map` returns an image. pi passes it to the model only when the
+  model's entry in `~/.pi/agent/models.json` has
+  `"input": ["text", "image"]` (the default is text only). Otherwise the
+  model can't see the map, only the text summary with the counts and the
+  PNG's path.
+
 ---
 
 ## Pairs with the rest of the family
