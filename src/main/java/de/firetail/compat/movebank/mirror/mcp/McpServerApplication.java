@@ -52,6 +52,8 @@ public class McpServerApplication {
 
             Environment:
               MOVEBANK_MIRROR_DIR   the mirror directory (required)
+              MOVEBANK_MCP_OUTPUT_DIR  where render_map writes its PNGs
+                                    (default: <tmp>/movebank-mirror-mcp-<user>, newest 200 kept)
             """;
 
     public static void main(String[] args) {

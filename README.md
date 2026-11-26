@@ -30,7 +30,7 @@ files for you to analyze in polars / pandas / R.
 
 ---
 
-## The 11 tools
+## The 12 tools
 
 | Tool                          | Purpose                                                            |
 |-------------------------------|--------------------------------------------------------------------|
@@ -41,6 +41,7 @@ files for you to analyze in polars / pandas / R.
 | `list_entities(study_id, type, ...)` | individuals / deployments / tags / sensors, with filters (sex, taxon, fate, time window) |
 | `find_individuals(...)`       | Animals across all studies: taxon, sex, life stage, fate, time window, near a tagging/death/birth site, events, span, kinship notes, tag mass ratio |
 | `count_by(entity, group_by, ...)` | Studies, individuals, deployments or tags counted by one or two dimensions (taxon, fate, manufacturer, year, ...) |
+| `render_map(...)`             | A map (PNG) of study locations, tagging, death or birth sites on a Natural Earth base map, returned as an image with a summary of what is on it |
 | `list_sensor_types()`         | Global sensor-type catalog                                         |
 | `summarize_events(...)`       | Row count, columns, extent, head/tail preview — *call before download* |
 | `query_events(..., aggregation)` | Bounded aggregations returning scalars / small tables          |
@@ -100,6 +101,10 @@ same bytes the API would send. No server has to be running.
 - A mirror directory written by `movebank-mirror`, given in the
   `MOVEBANK_MIRROR_DIR` environment variable. Without it, every tool
   answers with an error that says so.
+- Optional: `MOVEBANK_MCP_OUTPUT_DIR`, where `render_map` also writes each map
+  as a PNG (default: `<tmp>/movebank-mirror-mcp-<user>`, readable only by you;
+  the newest 200 maps are kept). The base map is Natural Earth 1:110m (public
+  domain), bundled in the jar.
 - An MCP client (Claude Code, Claude Desktop, or MCP Inspector for
   development testing)
 

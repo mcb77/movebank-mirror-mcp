@@ -39,3 +39,6 @@ server:
 movebank:
   mirror:
     dir: ${MOVEBANK_MIRROR_DIR:}
+  # Where render_map writes its PNG files (MOVEBANK_MCP_OUTPUT_DIR); empty: <system temp dir>/movebank-mirror-mcp.
+  output:
+    dir: ${MOVEBANK_MCP_OUTPUT_DIR:}
