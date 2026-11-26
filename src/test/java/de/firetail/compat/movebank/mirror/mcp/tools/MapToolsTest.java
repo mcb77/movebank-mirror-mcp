@@ -235,6 +235,7 @@ class MapToolsTest {
         assertTrue(file.startsWith(out));
         assertEquals(png.length, Files.size(file));
         assertEquals(2, summary.get("points"));
+        assertTrue(String.valueOf(summary.get("base_map")).startsWith("Natural Earth 1:"), summary.toString());
         // the gull study's point is drawn in the studies colour
         Map<String, Double> shown = (Map<String, Double>) summary.get("shown");
         int x = (int) Math.round((8 - shown.get("min_long")) / (shown.get("max_long") - shown.get("min_long")) * img.getWidth());
@@ -279,7 +280,7 @@ class MapToolsTest {
         MapRenderer.Rendered r = MapRenderer.render(pts, fit, List.of(
                 new MapRenderer.LegendEntry(java.awt.Color.BLUE, "a", 101), new MapRenderer.LegendEntry(java.awt.Color.RED, "b", 1)), null);
         assertEquals(fit.shown(), r.shown()); // drawing details: MapRendererTest
-        assertFalse(BaseMap.get().land().isEmpty());
+        assertFalse(BaseMap.get(BaseMap.Scale.SMALL).land().isEmpty());
     }
 
     @Test

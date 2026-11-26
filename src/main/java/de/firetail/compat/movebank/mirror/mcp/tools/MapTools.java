@@ -119,8 +119,9 @@ public class MapTools {
             study_ids, fate (tagging: the deployment's fate, as in count_by; deaths, births: the
             animal's). color_by: layer (default), taxon or study (8 largest groups, the rest grey
             "other"). Points close together on the image merge into a larger dot with its count.
-            bbox zooms; by default the map fits the points. The base map is 1:110m: right for
-            continents and countries, coarse below a few hundred km (no lakes, simplified coasts).
+            bbox zooms; by default the map fits the points. The base map is Natural Earth 1:110m for
+            continents and the world and 1:50m for regional maps (up to about 60 degrees across, with
+            larger lakes). Its detail is about 1 km: maps under about 100 km across look blocky.
 
             The PNG is also written to a file (path in the summary) for terminals that can't show
             images.""")
@@ -162,6 +163,7 @@ public class MapTools {
         summary.put("height", r.image().getHeight());
         if (arg(bbox) != null) summary.put("requested", extentMap(requested));
         summary.put("shown", extentMap(r.shown()));
+        summary.put("base_map", r.scale().label);
         summary.put("points", data.points().size());
         summary.put("layers", data.layerSummary());
         List<Map<String, Object>> legend = new ArrayList<>();

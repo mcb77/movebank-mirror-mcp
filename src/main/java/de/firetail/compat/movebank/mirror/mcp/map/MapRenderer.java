@@ -66,8 +66,18 @@ public final class MapRenderer {
     /** The area the image will show (the requested one widened to the image's aspect ratio) and its height. */
     public record Fit(Extent shown, int height) {}
 
-    /** The image and the extent it shows. */
-    public record Rendered(BufferedImage image, Extent shown) {}
+    /** The image, the extent it shows, and the base map scale it used. */
+    public record Rendered(BufferedImage image, Extent shown, BaseMap.Scale scale) {}
+
+    /** Areas at most this many degrees across (longitude scaled by cos(latitude)) get the 1:50m base map. */
+    static final double MEDIUM_SCALE_MAX_DEGREES = 60;
+
+    /** The base map scale for an extent: 1:50m for regional maps, 1:110m for continents and the world. */
+    static BaseMap.Scale scaleFor(Extent e) {
+        double kx = kx(e);
+        double across = Math.max((e.maxLon() - e.minLon()) * kx, e.maxLat() - e.minLat());
+        return across <= MEDIUM_SCALE_MAX_DEGREES ? BaseMap.Scale.MEDIUM : BaseMap.Scale.SMALL;
+    }
 
     /** A drawn dot: one or more points of one colour close together on the image. */
     record Dot(double x, double y, int color, int count) {}
@@ -82,10 +92,14 @@ public final class MapRenderer {
      * Widens the requested area to the image's aspect ratio, within -90..90 and -180..180. When the world
      * is narrower than the aspect ratio wants, the image gets less tall instead.
      */
+    /** How much narrower a degree of longitude is than one of latitude in the middle of {@code e}. */
+    static double kx(Extent e) {
+        return Math.max(0.2, Math.cos(Math.toRadians((e.minLat() + e.maxLat()) / 2)));
+    }
+
     public static Fit fit(Extent requested) {
         Extent e = requested;
-        double midLat = (e.minLat() + e.maxLat()) / 2;
-        double kx = Math.max(0.2, Math.cos(Math.toRadians(midLat)));
+        double kx = kx(e);
         double dataW = (e.maxLon() - e.minLon()) * kx, dataH = e.maxLat() - e.minLat();
         int height = (int) Math.round(Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, WIDTH * dataH / dataW)));
         double want = (double) WIDTH / height;
@@ -122,16 +136,25 @@ public final class MapRenderer {
         g.setColor(OCEAN);
         g.fillRect(0, 0, WIDTH, h);
 
-        BaseMap base = BaseMap.get();
-        Path2D land = new Path2D.Double(Path2D.WIND_EVEN_ODD);
-        for (double[] ring : base.land()) appendLine(land, ring, proj, true);
+        BaseMap.Scale scale = scaleFor(shown);
+        BaseMap base = BaseMap.get(scale);
+        // non-zero fill: the rings are oriented (outer one way, holes the other), so overlaps join
+        Path2D land = new Path2D.Double(Path2D.WIND_NON_ZERO);
+        for (BaseMap.Ring ring : base.land()) if (ring.intersects(shown)) appendLine(land, ring.xy(), proj, true);
         g.setColor(LAND);
         g.fill(land);
         g.setColor(COAST);
         g.setStroke(new BasicStroke(0.8f));
         g.draw(land);
+        Path2D lakes = new Path2D.Double(Path2D.WIND_NON_ZERO);
+        for (BaseMap.Ring ring : base.lakes()) if (ring.intersects(shown)) appendLine(lakes, ring.xy(), proj, true);
+        g.setColor(OCEAN);
+        g.fill(lakes);
+        g.setColor(COAST);
+        g.setStroke(new BasicStroke(0.6f));
+        g.draw(lakes);
         Path2D borders = new Path2D.Double();
-        for (double[] line : base.borders()) appendLine(borders, line, proj, false);
+        for (BaseMap.Ring line : base.borders()) if (line.intersects(shown)) appendLine(borders, line.xy(), proj, false);
         g.setColor(BORDER);
         g.setStroke(new BasicStroke(0.6f));
         g.draw(borders);
@@ -176,13 +199,13 @@ public final class MapRenderer {
             g.drawString(t, 22, 34);
         }
         g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 11));
-        String credit = "Base map: Natural Earth · data: Movebank mirror metadata";
+        String credit = "Base map: " + scale.label + " · data: Movebank mirror metadata";
         int cw = g.getFontMetrics().stringWidth(credit);
         box(g, WIDTH - cw - 18, h - 24, cw + 12, 18);
         g.setColor(TEXT);
         g.drawString(credit, WIDTH - cw - 12, h - 11);
         g.dispose();
-        return new Rendered(img, shown);
+        return new Rendered(img, shown, scale);
     }
 
     /** Dot radius for {@code count} merged points: area grows with the count, at most 6 times the radius. */
