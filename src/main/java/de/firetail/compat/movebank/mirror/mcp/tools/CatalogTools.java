@@ -654,6 +654,6 @@ public class CatalogTools {
         Integer a = year(first), b = year(last);
         if (a == null && b == null) return null;
         if (a == null || b == null || a.equals(b)) return String.valueOf(a != null ? a : b);
-        return a + "–" + b;
+        return a + "-" + b;
     }
 }
