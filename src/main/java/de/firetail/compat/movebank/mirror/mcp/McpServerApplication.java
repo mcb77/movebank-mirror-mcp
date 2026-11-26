@@ -1,5 +1,6 @@
 package de.firetail.compat.movebank.mirror.mcp;
 
+import de.firetail.compat.movebank.mirror.mcp.tools.MetadataTools;
 import de.firetail.compat.movebank.mirror.mcp.tools.MovebankTools;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;
@@ -27,8 +28,8 @@ import java.util.List;
  *
  * Transport selection works by activating Spring profile 'stdio'
  * when requested; profile-specific config lives in
- * application-stdio.yml. The 8 tool methods on {@link MovebankTools}
- * are auto-registered for either transport.
+ * application-stdio.yml. The tool methods on {@link MovebankTools} and
+ * {@link MetadataTools} are registered for either transport.
  *
  * In stdio mode, logging is redirected to stderr (see
  * logback-spring.xml) so the stdout JSON-RPC channel stays clean.
@@ -76,9 +77,9 @@ public class McpServerApplication {
     }
 
     @Bean
-    public ToolCallbackProvider movebankToolProvider(MovebankTools tools) {
+    public ToolCallbackProvider movebankToolProvider(MovebankTools tools, MetadataTools metadataTools) {
         return MethodToolCallbackProvider.builder()
-                .toolObjects(tools)
+                .toolObjects(tools, metadataTools)
                 .build();
     }
 }
