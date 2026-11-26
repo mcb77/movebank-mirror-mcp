@@ -63,7 +63,12 @@ files for you to analyse in polars, pandas or R.
 | `download_events_to_file(...)`| CSV file on disk; the LLM never sees raw rows                      |
 
 Lists are paged: `{total, offset, returned, next_offset, items}`, 50 items by
-default (`limit` up to 500). A bad argument or an unknown study is an MCP
+default (`limit` up to 500). A page also ends early at a size budget (16 KB by
+default), because MCP clients cut large results without telling the model;
+it then says `size_limited: true`, and a note says how to page on (and, for
+`find_individuals` with only filters `count_by` also has, that `count_by`
+answers counts in one call). `count_by` lists fewer groups at the same budget
+and counts the rest together in `other`; it has no paging. A bad argument or an unknown study is an MCP
 error (`isError`) with a message saying what to change.
 
 Three design rules: summaries by default, files on request (most Movebank
@@ -187,6 +192,9 @@ same bytes the API would send. No server has to be running.
   the newest 200 maps are kept). The base maps are Natural Earth (public
   domain), bundled in the jar: 1:110m for continents and the world, 1:50m
   for regional maps up to about 60 degrees across.
+- Optional: `MOVEBANK_MIRROR_MCP_PAGE_KB`, the size budget for one list
+  result in KB (default 16, under pi's 20 KB cut; 0 = none). Empty means the
+  default; anything but a whole number stops the server with a message.
 - An MCP client (Claude Code, Claude Desktop, or MCP Inspector for
   development testing)
 
@@ -366,8 +374,9 @@ Settings that matter:
   and calls the tools.
 - `timeout`: pi's default is 60 s per request; event queries on large
   studies can take longer.
-- Text results over 20 KB reach the model with their middle cut out. Keep
-  `limit` moderate (the default 50 is fine).
+- Text results over 20 KB reach the model with their middle cut out. The
+  server's size budget (16 KB, `MOVEBANK_MIRROR_MCP_PAGE_KB`) keeps list
+  results under that; results of other tools are small.
 - `render_map` returns an image. pi passes it to the model only when the
   model's entry in `~/.pi/agent/models.json` has
   `"input": ["text", "image"]` (the default is text only). Otherwise the

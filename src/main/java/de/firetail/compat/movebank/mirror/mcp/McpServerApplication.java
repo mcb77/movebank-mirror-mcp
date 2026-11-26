@@ -61,6 +61,8 @@ public class McpServerApplication {
               MOVEBANK_MIRROR_DIR   the mirror directory (required)
               MOVEBANK_MCP_OUTPUT_DIR  where render_map writes its PNGs
                                     (default: <tmp>/movebank-mirror-mcp-<user>, newest 200 kept)
+              MOVEBANK_MIRROR_MCP_PAGE_KB  size budget of one list result in KB
+                                    (default 16; 0 = none)
             """;
 
     public static void main(String[] args) {

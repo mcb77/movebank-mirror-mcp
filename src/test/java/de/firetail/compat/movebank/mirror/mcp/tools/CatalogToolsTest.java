@@ -111,6 +111,30 @@ class CatalogToolsTest {
     }
 
     @Test
+    void theConfiguredSizeBudgetEndsPagesEarly() throws Exception {
+        for (int i = 0; i < 10; i++) { // rows of about 250 bytes, about 3 KB in all
+            study(row("id", String.valueOf(1000 + i), "name", "Long study " + i + " " + "w".repeat(200)),
+                    List.of(), List.of(), List.of(), List.of());
+        }
+        tools = new CatalogTools(new MetadataIndex(new MirrorDirectory(dir.toString())));
+        List<Long> all = ids(tools.list_studies(null, null, null, null, null, null, null, null, null, null, 0, 500));
+        tools = new CatalogTools(new MetadataIndex(new MirrorDirectory(dir.toString())), "1");
+        Map<String, Object> first = tools.list_studies(null, null, null, null, null, null, null, null, null, null, 0, 500);
+        assertEquals(true, first.get("size_limited"));
+        assertTrue((Integer) first.get("returned") < all.size());
+        List<Long> paged = new java.util.ArrayList<>();
+        Integer offset = 0;
+        while (offset != null) {
+            Map<String, Object> p = tools.list_studies(null, null, null, null, null, null, null, null, null, null, offset, 500);
+            paged.addAll(ids(p));
+            offset = (Integer) p.get("next_offset");
+        }
+        assertEquals(all, paged);
+        assertThrows(IllegalArgumentException.class,
+                () -> new CatalogTools(new MetadataIndex(new MirrorDirectory(dir.toString())), "-1"));
+    }
+
+    @Test
     void studyFilters() {
         assertEquals(List.of(42L), ids(studies("larus", null, null)));
         assertEquals(List.of(99L), ids(studies("Ciconia", null, null)));

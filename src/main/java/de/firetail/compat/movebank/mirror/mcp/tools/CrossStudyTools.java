@@ -13,6 +13,8 @@ import de.firetail.compat.movebank.mirror.mcp.index.StudyIndex.Study;
 import de.firetail.compat.movebank.mirror.mcp.index.StudyIndex.Tag;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
@@ -47,8 +49,32 @@ public class CrossStudyTools {
 
     private final MetadataIndex index;
 
+    /** Size budget for a page's items in bytes, 0 = none (see {@link Page}). */
+    private final int pageBytes;
+
     public CrossStudyTools(MetadataIndex index) {
+        this(index, "");
+    }
+
+    /** @param pageMaxKb the size budget's setting (KB; blank: default; 0: none), see {@link Page#budgetBytes} */
+    @Autowired
+    public CrossStudyTools(MetadataIndex index, @Value("${movebank.page.max-kb:}") String pageMaxKb) {
         this.index = index;
+        this.pageBytes = Page.budgetBytes(pageMaxKb);
+    }
+
+    /** The size budget in bytes (for the wiring test). */
+    int pageBytes() {
+        return pageBytes;
+    }
+
+    private <T> Map<String, Object> page(List<T> all, Integer offset, Integer limit, Function<T, Object> render,
+                                         Map<String, ?> before, Map<String, ?> after, String hint) {
+        return Page.of(all, offset, limit, render, pageBytes, before, after, hint);
+    }
+
+    private <T> Map<String, Object> page(List<T> all, Integer offset, Integer limit, Function<T, Object> render) {
+        return page(all, offset, limit, render, Map.of(), Map.of(), null);
     }
 
     // ── find_individuals ─────────────────────────────────────────────────
@@ -265,10 +291,16 @@ public class CrossStudyTools {
         };
         hits.sort(order.thenComparingLong(a -> a.study().id()).thenComparingLong(a -> a.individual().id()));
 
-        Map<String, Object> page = Page.of(hits, offset, limit, a -> animalRow(a, today));
-        if (!notEvaluable.isEmpty()) page.put("excluded_not_evaluable", notEvaluable);
-        if (sortKey != null) page.put("without_sort_value", withoutSortValue);
-        return page;
+        Map<String, Object> after = new LinkedHashMap<>();
+        if (!notEvaluable.isEmpty()) after.put("excluded_not_evaluable", notEvaluable);
+        if (sortKey != null) after.put("without_sort_value", withoutSortValue);
+        // count_by counts the same animals only when the query uses no filter count_by lacks
+        boolean countable = arg(life_stage) == null && near_lat == null && near_long == null && radius_km == null
+                && min_events == null && min_span_days == null && has_kinship_notes == null
+                && has_kinship_links == null && min_tag_mass_ratio == null;
+        String hint = countable ? "For counts by study, taxon, sex or fate, count_by (entity=individuals, with the "
+                + "same taxon, sex, fate and time_window) answers in one call." : null;
+        return page(hits, offset, limit, a -> animalRow(a, today), Map.of(), after, hint);
     }
 
     private record Animal(Study study, Individual individual, String first, String last, Long span,
@@ -383,7 +415,9 @@ public class CrossStudyTools {
             @ToolParam(required = false, description = "Studies, individuals, deployments: only those whose first..last timestamp " +
                                                        "overlaps this UTC window 'from/to', e.g. '2015-03-01/2015-05-31'; either side may be empty.")
             String time_window,
-            @ToolParam(required = false, description = "How many groups to list (default 20, at most 500); the rest go to 'other'.")
+            @ToolParam(required = false, description = "How many groups to list (default 20, at most 500); the rest go to 'other'. " +
+                                                       "Fewer are listed when the result would pass the server's size budget " +
+                                                       "(16 KB unless configured): then size_limited is true.")
             Integer top
     ) {
         String ent = ENTITY_NAMES.getOrDefault(entity == null ? "" : entity.trim().toLowerCase(Locale.ROOT), "");
@@ -550,22 +584,52 @@ public class CrossStudyTools {
             g.put("count", e.getValue());
             groups.add(g);
         }
+        int listed = groups.size();
+        if (pageBytes > 0 && listed > 1 && Page.jsonBytes(countResult(ent, groupBy, rows.size(), sorted.size(), groups,
+                sorted.size() - listed, otherCount, multi, sum, notEvaluable, null)) > pageBytes) {
+            // everything but the groups, with "other" and the note at their longest: what is left is the groups' share
+            Map<String, Object> skeleton = countResult(ent, groupBy, rows.size(), sorted.size(), List.of(),
+                    sorted.size(), sum, multi, sum, notEvaluable, countNote(listed, listed, sorted.size()));
+            listed = Math.min(Page.fitting(groups, pageBytes - Page.jsonBytes(skeleton)), groups.size() - 1);
+        }
+        if (listed < groups.size()) {
+            for (Map<String, Object> g : groups.subList(listed, groups.size())) otherCount += (Long) g.get("count");
+        }
+        return countResult(ent, groupBy, rows.size(), sorted.size(), groups.subList(0, listed),
+                sorted.size() - listed, otherCount, multi, sum, notEvaluable,
+                listed < groups.size() ? countNote(listed, groups.size(), sorted.size() - listed) : null);
+    }
+
+    private Map<String, Object> countResult(String ent, List<String> groupBy, long total, int distinct,
+                                            List<Map<String, Object>> groups, int otherGroups, long otherCount,
+                                            boolean multi, long sum, Map<String, Long> notEvaluable, String note) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("entity", ent);
         out.put("group_by", groupBy);
-        out.put("total", (long) rows.size());
-        out.put("distinct_groups", sorted.size());
+        out.put("total", total);
+        out.put("distinct_groups", distinct);
         out.put("groups", groups);
-        if (sorted.size() > n) {
+        if (otherGroups > 0) {
             Map<String, Object> other = new LinkedHashMap<>();
-            other.put("groups", sorted.size() - n);
+            other.put("groups", otherGroups);
             other.put("count", otherCount);
             out.put("other", other);
+        }
+        if (note != null) {
+            out.put("size_limited", true);
+            out.put("note", note);
         }
         out.put("multi_valued", multi);
         out.put("sum_of_counts", sum);
         if (!notEvaluable.isEmpty()) out.put("excluded_not_evaluable", notEvaluable);
         return out;
+    }
+
+    private String countNote(int listed, int asked, int otherGroups) {
+        return "Listed " + listed + " of the " + asked + " groups asked for (top), at the server's size budget of "
+                + Page.budgetText(pageBytes) + "; the other " + otherGroups + " groups are only counted together in "
+                + "'other' (count_by has no paging). Group by fewer or coarser dimensions, or count a particular "
+                + "group with a filter (e.g. study_id, taxon).";
     }
 
     static final Map<String, String> ENTITY_NAMES = Map.of(

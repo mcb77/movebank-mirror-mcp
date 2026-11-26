@@ -42,3 +42,8 @@ movebank:
   # Where render_map writes its PNG files (MOVEBANK_MCP_OUTPUT_DIR); empty: <system temp dir>/movebank-mirror-mcp-<user>.
   output:
     dir: ${MOVEBANK_MCP_OUTPUT_DIR:}
+  # Size budget for one list result (a page, or count_by's groups) in KB (MOVEBANK_MIRROR_MCP_PAGE_KB);
+  # empty = 16, 0 = none. A result ends early at the budget and says so, because clients cut large tool
+  # results silently (pi: 20 KB).
+  page:
+    max-kb: ${MOVEBANK_MIRROR_MCP_PAGE_KB:}

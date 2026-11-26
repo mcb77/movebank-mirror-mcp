@@ -96,6 +96,52 @@ class CrossStudyToolsTest {
                 (Double) a.get("min_tag_mass_ratio"), (String) a.get("sort"), null, null);
     }
 
+    @Test
+    void theConfiguredSizeBudgetEndsPagesEarly() {
+        Map<String, Object> args = new HashMap<>();
+        List<String> all = animals(find(args));
+        tools = new CrossStudyTools(new MetadataIndex(new MirrorDirectory(dir.toString())), "1");
+        Map<String, Object> first = find(args);
+        assertEquals(true, first.get("size_limited"));
+        assertTrue((Integer) first.get("returned") < all.size());
+        assertEquals(first.get("returned"), first.get("next_offset"));
+        // no filter count_by lacks: the note offers count_by
+        assertTrue(((String) first.get("note")).contains("count_by"), (String) first.get("note"));
+        // a filter count_by lacks: it must not, or the model counts the wrong animals
+        Map<String, Object> withEvents = find(Map.of("min_events", 0L));
+        assertEquals(true, withEvents.get("size_limited"));
+        assertFalse(((String) withEvents.get("note")).contains("count_by"), (String) withEvents.get("note"));
+    }
+
+    @Test
+    void countByListsFewerGroupsAtTheSizeBudgetAndCountsTheRestInOther() throws Exception {
+        List<Map<String, String>> many = new java.util.ArrayList<>();
+        for (int i = 0; i < 40; i++) {
+            many.add(row("id", String.valueOf(500 + i), "taxon_canonical_name", "Taxon number " + i + " " + "q".repeat(30)));
+        }
+        study(row("id", "777", "name", "Many taxa"), many, List.of(), List.of());
+        tools = new CrossStudyTools(new MetadataIndex(new MirrorDirectory(dir.toString())));
+        Map<String, Object> full = tools.count_by("individuals", "taxon", null, null, null, null, null, null, 500);
+        assertFalse(full.containsKey("size_limited"));
+        assertFalse(full.containsKey("other"));
+
+        tools = new CrossStudyTools(new MetadataIndex(new MirrorDirectory(dir.toString())), "1");
+        Map<String, Object> r = tools.count_by("individuals", "taxon", null, null, null, null, null, null, 500);
+        assertEquals(true, r.get("size_limited"));
+        assertTrue(Page.jsonBytes(r) <= 1024, "result is " + Page.jsonBytes(r) + " bytes");
+        List<Map<String, Object>> listed = groups(r);
+        assertTrue(listed.size() > 1 && listed.size() < groups(full).size(), "listed " + listed.size());
+        assertEquals(groups(full).subList(0, listed.size()), listed);
+        Map<String, Object> other = (Map<String, Object>) r.get("other");
+        assertEquals(r.get("distinct_groups"), listed.size() + (Integer) other.get("groups"));
+        long listedCount = listed.stream().mapToLong(g -> (Long) g.get("count")).sum();
+        assertEquals(r.get("sum_of_counts"), listedCount + (Long) other.get("count"));
+        assertEquals(full.get("sum_of_counts"), r.get("sum_of_counts"));
+        String note = (String) r.get("note");
+        assertTrue(note.contains("Listed " + listed.size() + " of the " + groups(full).size())
+                && note.contains("only counted together") && note.contains("no paging"), note);
+    }
+
     private static List<String> animals(Map<String, Object> page) {
         return ((List<Map<String, Object>>) page.get("items")).stream()
                 .map(m -> m.get("study_id") + "/" + m.get("id")).toList();

@@ -14,6 +14,8 @@ import de.firetail.compat.movebank.mirror.mcp.index.StudyIndex.Study;
 import de.firetail.compat.movebank.mirror.mcp.index.StudyIndex.Tag;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
@@ -31,6 +33,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.function.Predicate;
 
 /**
@@ -42,8 +45,32 @@ public class CatalogTools {
 
     private final MetadataIndex index;
 
+    /** Size budget for a page's items in bytes, 0 = none (see {@link Page}). */
+    private final int pageBytes;
+
     public CatalogTools(MetadataIndex index) {
+        this(index, "");
+    }
+
+    /** @param pageMaxKb the size budget's setting (KB; blank: default; 0: none), see {@link Page#budgetBytes} */
+    @Autowired
+    public CatalogTools(MetadataIndex index, @Value("${movebank.page.max-kb:}") String pageMaxKb) {
         this.index = index;
+        this.pageBytes = Page.budgetBytes(pageMaxKb);
+    }
+
+    /** The size budget in bytes (for the wiring test). */
+    int pageBytes() {
+        return pageBytes;
+    }
+
+    private <T> Map<String, Object> page(List<T> all, Integer offset, Integer limit, Function<T, Object> render,
+                                         Map<String, ?> before, Map<String, ?> after) {
+        return Page.of(all, offset, limit, render, pageBytes, before, after, null);
+    }
+
+    private <T> Map<String, Object> page(List<T> all, Integer offset, Integer limit, Function<T, Object> render) {
+        return page(all, offset, limit, render, Map.of(), Map.of());
     }
 
     // ── list_studies ─────────────────────────────────────────────────────
@@ -179,22 +206,22 @@ public class CatalogTools {
         };
         hits.sort(order.thenComparingLong(h -> h.si().study().id()));
 
-        Map<String, Object> page = Page.of(hits, offset, limit, h -> {
-            Map<String, Object> row = studyRow(h.si(), today);
-            if (h.near() != null) row.put("near", h.near());
-            return row;
-        });
-        if (years_ != null) page.put("excluded_without_plausible_time_range", withoutTimeRange);
-        if (download_access != null) page.put("excluded_unknown_download_access", unknownAccess);
+        Map<String, Object> after = new LinkedHashMap<>();
+        if (years_ != null) after.put("excluded_without_plausible_time_range", withoutTimeRange);
+        if (download_access != null) after.put("excluded_unknown_download_access", unknownAccess);
         if (near != null) {
             Map<String, Object> cov = new LinkedHashMap<>();
             cov.put("candidate_studies", candStudies);
             cov.put("candidate_studies_without_any_location", candStudiesUnlocated);
             cov.put("candidate_deployments", candDeployments);
             cov.put("candidate_deployments_without_any_location", candDeploymentsUnlocated);
-            page.put("near_coverage", cov);
+            after.put("near_coverage", cov);
         }
-        return page;
+        return page(hits, offset, limit, h -> {
+            Map<String, Object> row = studyRow(h.si(), today);
+            if (h.near() != null) row.put("near", h.near());
+            return row;
+        }, Map.of(), after);
     }
 
     private record Hit(StudyIndex si, Map<String, Object> near, double distance) {}
@@ -330,10 +357,10 @@ public class CatalogTools {
         hits.sort(Comparator.comparingInt((Match m) -> -m.wordsMatched())
                 .thenComparingInt(m -> -m.score())
                 .thenComparingLong(m -> m.si().study().id()));
-        Map<String, Object> page = new LinkedHashMap<>();
-        page.put("match", allWords ? "all_words" : hits.isEmpty() ? "none" : "some_words");
-        page.put("words", words);
-        page.putAll(Page.of(hits, offset, limit, m -> {
+        Map<String, Object> before = new LinkedHashMap<>();
+        before.put("match", allWords ? "all_words" : hits.isEmpty() ? "none" : "some_words");
+        before.put("words", words);
+        return page(hits, offset, limit, m -> {
             Map<String, Object> row = studyRow(m.si(), today);
             row.put("matched_in", m.fields().stream().map(Field::label).toList());
             if (m.individualsTotal() > 0) {
@@ -341,8 +368,7 @@ public class CatalogTools {
                 row.put("matched_individuals", m.individuals());
             }
             return row;
-        }));
-        return page;
+        }, before, Map.of());
     }
 
     private record Match(StudyIndex si, int wordsMatched, int score, Set<Field> fields, List<String> individuals,
@@ -466,6 +492,9 @@ public class CatalogTools {
             throw new IllegalArgumentException("sort=" + by + " does not apply to " + norm + "s");
         }
         long[] withoutTimestamps = {0};
+        // read after each case's filter has run, so its count is final when the page is assembled
+        Supplier<Map<String, Object>> after = () -> window == null ? Map.of()
+                : Map.of("excluded_without_plausible_timestamps", withoutTimestamps[0]);
         Map<String, Object> page;
         switch (norm) {
             case "individual" -> {
@@ -477,7 +506,7 @@ public class CatalogTools {
                                 plausible(i.lastTimestamp(), today), window, withoutTimestamps)));
                 rows.sort(entityOrder(by, Individual::id, Individual::nEvents,
                         i -> plausible(i.firstTimestamp(), today), i -> plausible(i.lastTimestamp(), today)));
-                page = Page.of(rows, offset, limit, i -> individualRow(i, today));
+                page = page(rows, offset, limit, i -> individualRow(i, today), Map.of(), after.get());
             }
             case "deployment" -> {
                 List<Deployment> rows = filter(si.deployments(), d ->
@@ -486,26 +515,25 @@ public class CatalogTools {
                                 plausible(d.lastTimestamp(), today), window, withoutTimestamps)));
                 rows.sort(entityOrder(by, Deployment::id, Deployment::nEvents,
                         d -> plausible(d.firstTimestamp(), today), d -> plausible(d.lastTimestamp(), today)));
-                page = Page.of(rows, offset, limit, CatalogTools::deploymentRow);
+                page = page(rows, offset, limit, CatalogTools::deploymentRow, Map.of(), after.get());
             }
             case "tag" -> {
                 List<Tag> rows = new ArrayList<>(si.tags());
                 rows.sort(entityOrder(by, Tag::id, Tag::nEvents, t -> null, t -> null));
-                page = Page.of(rows, offset, limit, CatalogTools::tagRow);
+                page = page(rows, offset, limit, CatalogTools::tagRow, Map.of(), after.get());
             }
             default -> {
                 List<StudyIndex.Sensor> rows = new ArrayList<>(si.sensors());
                 rows.sort(Comparator.comparingLong(StudyIndex.Sensor::id));
-                page = Page.of(rows, offset, limit, s -> {
+                page = page(rows, offset, limit, s -> {
                     Map<String, Object> m = new LinkedHashMap<>();
                     m.put("id", s.id());
                     put(m, "tag_id", s.tagId());
                     put(m, "sensor_type", s.sensorType());
                     return m;
-                });
+                }, Map.of(), after.get());
             }
         }
-        if (window != null) page.put("excluded_without_plausible_timestamps", withoutTimestamps[0]);
         return page;
     }
 
