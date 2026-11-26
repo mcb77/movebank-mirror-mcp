@@ -192,6 +192,10 @@ same bytes the API would send. No server has to be running.
   the newest 200 maps are kept). The base maps are Natural Earth (public
   domain), bundled in the jar: 1:110m for continents and the world, 1:50m
   for regional maps up to about 60 degrees across.
+- Optional: `MOVEBANK_MIRROR_MCP_MAP_FILE=false` for clients that show the
+  image themselves (e.g. agent-hub): `render_map` then writes no file and
+  puts no path in its summary, so the model can't quote one. Default true:
+  terminals and text-only models (pi) need the file.
 - Optional: `MOVEBANK_MIRROR_MCP_PAGE_KB`, the size budget for one list
   result in KB (default 16, under pi's 20 KB cut; 0 = none). Empty means the
   default; anything but a whole number stops the server with a message.

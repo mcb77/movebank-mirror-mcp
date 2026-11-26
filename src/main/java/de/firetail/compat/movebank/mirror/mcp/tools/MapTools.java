@@ -20,6 +20,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springaicommunity.mcp.annotation.McpTool;
 import org.springaicommunity.mcp.annotation.McpToolParam;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -85,14 +86,40 @@ public class MapTools {
     static final int KEEP_FILES = 200;
 
     private final MetadataIndex index;
+    static final String MAP_FILE_ENV = "MOVEBANK_MIRROR_MCP_MAP_FILE";
+
     private final Path outputDir;
+    /** Whether render_map also writes the PNG to a file; off for clients that show the image themselves. */
+    private final boolean writeFile;
     private final ObjectMapper json = new ObjectMapper();
 
-    public MapTools(MetadataIndex index, @Value("${movebank.output.dir:}") String outputDir) {
+    public MapTools(MetadataIndex index, String outputDir) {
+        this(index, outputDir, "");
+    }
+
+    @Autowired
+    public MapTools(MetadataIndex index, @Value("${movebank.output.dir:}") String outputDir,
+                    @Value("${movebank.output.map-file:}") String mapFile) {
         this.index = index;
         this.outputDir = outputDir == null || outputDir.isBlank()
                 ? Path.of(System.getProperty("java.io.tmpdir"), "movebank-mirror-mcp-" + System.getProperty("user.name"))
                 : Path.of(outputDir);
+        this.writeFile = mapFile(mapFile);
+    }
+
+    /**
+     * The map-file setting: blank or true writes the file (the default), false doesn't.
+     * @throws IllegalArgumentException for anything else, naming the variable
+     */
+    boolean writesFile() {
+        return writeFile;
+    }
+
+    static boolean mapFile(String value) {
+        if (value == null || value.isBlank() || value.trim().equalsIgnoreCase("true")) return true;
+        if (value.trim().equalsIgnoreCase("false")) return false;
+        throw new IllegalArgumentException(MAP_FILE_ENV + " (movebank.output.map-file) must be true or false, "
+                + "or empty for the default true; got '" + value + "'");
     }
 
     @McpTool(name = "render_map", description = """
@@ -124,7 +151,7 @@ public class MapTools {
             larger lakes). Its detail is about 1 km: maps under about 100 km across look blocky.
 
             The PNG is also written to a file (path in the summary) for terminals that can't show
-            images.""")
+            images, unless this client shows the image itself (then there is no file).""")
     public CallToolResult render_map(
             @McpToolParam(required = false, description = "Layers, comma-separated: studies, tagging, deaths, births. Default: studies.")
             String layers,
@@ -153,11 +180,13 @@ public class MapTools {
         byte[] png = png(r);
 
         Map<String, Object> summary = new LinkedHashMap<>();
-        try {
-            summary.put("file", write(png).toString());
-        } catch (IOException | RuntimeException e) {
-            log.warn("render_map: can't write the map file: {}", e.getMessage());
-            summary.put("file_error", "map not saved to a file: " + e.getMessage());
+        if (writeFile) {
+            try {
+                summary.put("file", write(png).toString());
+            } catch (IOException | RuntimeException e) {
+                log.warn("render_map: can't write the map file: {}", e.getMessage());
+                summary.put("file_error", "map not saved to a file: " + e.getMessage());
+            }
         }
         summary.put("width", r.image().getWidth());
         summary.put("height", r.image().getHeight());

@@ -262,6 +262,28 @@ class MapToolsTest {
     }
 
     @Test
+    void mapFileOffWritesNoFileAndNamesNone() throws Exception {
+        Path dir = out.resolve("off");
+        MapTools noFile = new MapTools(index, dir.toString(), "false");
+        CallToolResult r = noFile.render_map("studies", null, null, null, null, null, null);
+        Map<String, Object> s = summary(r);
+        assertFalse(s.containsKey("file"), s.toString());
+        assertFalse(s.containsKey("file_error"), s.toString());
+        assertFalse(Files.exists(dir));
+        assertTrue(r.content().stream().anyMatch(c -> c instanceof io.modelcontextprotocol.spec.McpSchema.ImageContent));
+    }
+
+    @Test
+    void mapFileSetting() {
+        assertTrue(MapTools.mapFile(""));
+        assertTrue(MapTools.mapFile(null));
+        assertTrue(MapTools.mapFile(" TRUE "));
+        assertFalse(MapTools.mapFile("false"));
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> MapTools.mapFile("no"));
+        assertTrue(e.getMessage().contains("MOVEBANK_MIRROR_MCP_MAP_FILE") && e.getMessage().contains("'no'"), e.getMessage());
+    }
+
+    @Test
     void anUnwritableOutputDirIsReportedNotFatal() throws Exception {
         Path notADir = Files.writeString(out.resolve("file-in-the-way"), "x");
         MapTools blocked = new MapTools(index, notADir.resolve("maps").toString());

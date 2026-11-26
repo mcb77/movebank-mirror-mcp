@@ -42,6 +42,9 @@ movebank:
   # Where render_map writes its PNG files (MOVEBANK_MCP_OUTPUT_DIR); empty: <system temp dir>/movebank-mirror-mcp-<user>.
   output:
     dir: ${MOVEBANK_MCP_OUTPUT_DIR:}
+    # Whether render_map also writes the PNG to a file and names it in the summary (MOVEBANK_MIRROR_MCP_MAP_FILE);
+    # empty = true. false for clients that show the image themselves (e.g. agent-hub), so no path reaches the model.
+    map-file: ${MOVEBANK_MIRROR_MCP_MAP_FILE:}
   # Size budget for one list result (a page, or count_by's groups) in KB (MOVEBANK_MIRROR_MCP_PAGE_KB);
   # empty = 16, 0 = none. A result ends early at the budget and says so, because clients cut large tool
   # results silently (pi: 20 KB).
