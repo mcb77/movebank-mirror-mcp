@@ -83,19 +83,22 @@ class MovebankToolsTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void invertedTimeWindowIsAnError() {
-        Map<String, Object> r = (Map<String, Object>) tools.summarize_events(42, null, null, "2021/2020");
-        assertTrue(String.valueOf(r.get("error")).contains("starts after it ends"), r.toString());
+        Exception e = assertThrows(IllegalArgumentException.class, () -> tools.summarize_events(42, null, null, "2021/2020"));
+        assertTrue(e.getMessage().contains("starts after it ends"), e.getMessage());
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void unknownStudyIsAnErrorNotAnEmptyResult() {
-        Map<String, Object> r = (Map<String, Object>) tools.summarize_events(999, null, null, null);
-        assertTrue(String.valueOf(r.get("error")).contains("not in the mirror"), r.toString());
-        r = (Map<String, Object>) tools.download_events_to_file(999, null, null, null, dir.resolve("x.csv").toString());
-        assertTrue(String.valueOf(r.get("error")).contains("not in the mirror"), r.toString());
+        Exception e = assertThrows(IllegalArgumentException.class, () -> tools.summarize_events(999, null, null, null));
+        assertTrue(e.getMessage().contains("not in the mirror"), e.getMessage());
+        e = assertThrows(IllegalArgumentException.class,
+                () -> tools.download_events_to_file(999, null, null, null, dir.resolve("x.csv").toString()));
+        assertTrue(e.getMessage().contains("not in the mirror"), e.getMessage());
+        e = assertThrows(IllegalArgumentException.class, () -> tools.get_study(999));
+        assertTrue(e.getMessage().contains("not in the mirror"), e.getMessage());
+        e = assertThrows(IllegalArgumentException.class, () -> tools.query_events(42, null, null, null, List.of("median:x")));
+        assertTrue(e.getMessage().contains("unknown aggregation 'median:x'"), e.getMessage());
     }
 
     @Test
@@ -111,10 +114,9 @@ class MovebankToolsTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void missingMirrorDirectoryIsReported() {
         MovebankTools none = new MovebankTools(new MirrorDirectory(""));
-        Map<String, Object> r = (Map<String, Object>) none.summarize_events(42, null, null, null);
-        assertTrue(String.valueOf(r.get("error")).contains("MOVEBANK_MIRROR_DIR"), r.toString());
+        Exception e = assertThrows(IllegalStateException.class, () -> none.summarize_events(42, null, null, null));
+        assertTrue(e.getMessage().contains("MOVEBANK_MIRROR_DIR"), e.getMessage());
     }
 }

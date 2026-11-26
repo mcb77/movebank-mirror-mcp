@@ -30,23 +30,36 @@ files for you to analyze in polars / pandas / R.
 
 ---
 
-## The 8 tools
+## The 9 tools
 
 | Tool                          | Purpose                                                            |
 |-------------------------------|--------------------------------------------------------------------|
-| `list_studies(filter?)`       | One-line summaries of studies in the mirror                        |
+| `mirror_overview()`           | What's in the mirror: totals, top taxa, years, sensors, licenses, fate, sex |
+| `list_studies(...)`           | Compact study rows; filters for taxon, sensor type, years, near a point, license, access; sorting |
+| `search(query)`               | Words matched in name, taxa, PI, objective, citation, study sites, individuals' names |
 | `get_study(study_id)`         | Full metadata for one study                                        |
-| `list_entities(study_id, type)`| individuals / tags / deployments / sensors                        |
+| `list_entities(study_id, type, ...)` | individuals / deployments / tags / sensors, with filters (sex, taxon, fate, time window) |
 | `list_sensor_types()`         | Global sensor-type catalog                                         |
-| `search(query)`               | Fuzzy free-text over studies / taxa / PIs                          |
 | `summarize_events(...)`       | Row count, columns, extent, head/tail preview — *call before download* |
 | `query_events(..., aggregation)` | Bounded aggregations returning scalars / small tables          |
 | `download_events_to_file(...)`| CSV file on disk; the LLM never sees raw rows                      |
 
-Two design rules: summaries by default, files on request (most Movebank
-data is too big for an LLM's context); and no admin tools such as
-accepting licenses or starting a sync, which stay outside the
-conversation.
+Lists are paged: `{total, offset, returned, next_offset, items}`, 50 items by
+default (`limit` up to 500). A bad argument or an unknown study is an MCP
+error (`isError`) with a message saying what to change.
+
+The metadata tools answer from an in-memory index of all study metadata,
+loaded in the background at startup and refreshed when study files change.
+Sparse fields are derived with stated rules, which the tool descriptions
+repeat: for example an animal's *fate* is `dead`, `dead_unclear`,
+`other_end` or `unrecorded`, never "alive", because no Movebank field records
+that; and Movebank's event counts cover located events only, not
+acceleration data.
+
+Three design rules: summaries by default, files on request (most Movebank
+data is too big for an LLM's context); every number in an answer comes from
+a tool, with its derivation stated; and no admin tools such as accepting
+licenses or starting a sync, which stay outside the conversation.
 
 ---
 

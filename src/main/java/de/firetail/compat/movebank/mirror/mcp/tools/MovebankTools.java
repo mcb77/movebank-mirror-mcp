@@ -22,13 +22,13 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * The 8 LLM-callable tools exposed by movebank-mirror-mcp.
+ * The tools for one study's full metadata, the sensor type catalogue and event data.
+ * Finding and listing studies is in {@link CatalogTools}, mirror-wide questions in {@link MetadataTools}.
  *
  * Design principles:
  *
@@ -55,54 +55,10 @@ public class MovebankTools {
     // ── Metadata / discovery ──────────────────────────────────────────────
 
     @Tool(description = """
-            List studies present in the mirror. Returns compact one-line
-            summaries (id, name, taxon, n_individuals, year range, PI).
-            Use this first to discover what's available before
-            calling get_study or summarize_events.""")
-    public Object list_studies(
-            @ToolParam(required = false,
-                       description = "Free-text, case-insensitive filter applied to " +
-                                     "study name / taxon / PI. Omit to list all mirrored studies.")
-            String filter
-    ) {
-        MirrorReader reader;
-        try {
-            reader = mirror.reader();
-        } catch (IllegalStateException e) {
-            return error(e);
-        }
-        List<Map<String, Object>> studies = new ArrayList<>();
-        String f = (filter == null || filter.isBlank()) ? null : filter.toLowerCase();
-        for (StudyJson sj : reader.studies()) {
-            Map<String, String> row = sj.study == null ? Map.of() : sj.study;
-            String name = col(row, "name");
-            String taxon = col(row, "taxon_ids");
-            String pi = col(row, "principal_investigator_name");
-            if (f != null && !(name.toLowerCase().contains(f) ||
-                               taxon.toLowerCase().contains(f) ||
-                               pi.toLowerCase().contains(f))) {
-                continue;
-            }
-            Map<String, Object> s = new LinkedHashMap<>();
-            s.put("id", parseLongSafe(col(row, "id")));
-            s.put("name", name);
-            s.put("taxon", taxon);
-            s.put("n_individuals", parseIntSafe(col(row, "number_of_individuals")));
-            s.put("deployment_year_range", yearRange(
-                    col(row, "timestamp_first_deployed_location"),
-                    col(row, "timestamp_last_deployed_location")));
-            s.put("sensor_types", col(row, "sensor_type_ids"));
-            s.put("pi", pi);
-            studies.add(s);
-        }
-        return studies;
-    }
-
-    @Tool(description = """
             Full metadata for one study: name, objective, citation, license,
             PI, taxa, individual/tag/deployment counts, sensor types present,
             deployment time range, main location, access flags. Call this
-            after list_studies when the user asks about a specific study.""")
+            after list_studies or search when the user asks about a specific study.""")
     public Map<String, Object> get_study(
             @ToolParam(description = "Numeric Movebank study id (e.g. 2911040).")
             long study_id
@@ -110,11 +66,11 @@ public class MovebankTools {
         StudyJson sj;
         try {
             sj = mirror.reader().study(String.valueOf(study_id));
-        } catch (Exception e) {
-            return error(e);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("can't read study " + study_id + ": " + e.getMessage(), e);
         }
         if (sj == null || sj.study == null) {
-            return Map.of("error", "study not found", "study_id", study_id);
+            throw new IllegalArgumentException("study " + study_id + " is not in the mirror");
         }
         Map<String, String> row = sj.study;
         Map<String, Object> s = new LinkedHashMap<>();
@@ -143,57 +99,6 @@ public class MovebankTools {
     }
 
     @Tool(description = """
-            List entities of a given type within a study.
-            Type is one of: individuals, tags, deployments, sensors.
-            Returns one row per entity with the most useful columns —
-            e.g. individuals get local_identifier + taxon + sex;
-            deployments get tag_id + individual_id + deploy timestamps;
-            tags get manufacturer + model; sensors get tag_id +
-            sensor_type_id.""")
-    public Object list_entities(
-            @ToolParam(description = "Numeric Movebank study id.")
-            long study_id,
-            @ToolParam(description = "One of: individuals, tags, deployments, sensors. " +
-                                     "Singular forms are also accepted.")
-            String type
-    ) {
-        // Per-type projection: entity schemas range from 3 columns for
-        // sensor up to 86 for deployment; unprojected is too noisy.
-        String norm = type == null ? "" : type.trim().toLowerCase().replaceAll("s$", "");
-        String attrs;
-        switch (norm) {
-            case "individual" -> attrs = "id,local_identifier,taxon_canonical_name,sex,nick_name," +
-                                         "ring_id,number_of_deployments,number_of_events,sensor_type_ids";
-            case "tag" -> attrs = "id,local_identifier,manufacturer_name,model,weight," +
-                                  "number_of_deployments,number_of_events,sensor_type_ids";
-            case "deployment" -> attrs = "id,tag_id,individual_id,local_identifier," +
-                                         "deploy_on_timestamp,deploy_off_timestamp,sensor_type_ids";
-            case "sensor" -> attrs = null;  // already minimal (id, tag_id, sensor_type_id)
-            default -> {
-                return Map.of(
-                        "error", "unknown type '" + type + "'",
-                        "valid_types", List.of("individuals", "tags", "deployments", "sensors")
-                );
-            }
-        }
-
-        StudyJson sj;
-        try {
-            sj = mirror.reader().study(String.valueOf(study_id));
-        } catch (Exception e) {
-            return error(e);
-        }
-        if (sj == null) return List.of();
-        List<Map<String, String>> rows = switch (norm) {
-            case "individual" -> sj.individuals;
-            case "tag" -> sj.tags;
-            case "deployment" -> sj.deployments;
-            default -> sj.sensors;
-        };
-        return project(rows, attrs);
-    }
-
-    @Tool(description = """
             Global catalog of Movebank sensor types (id, external_id, name,
             is_location_sensor). Use to translate between sensor type
             names ('GPS', 'acceleration') and the numeric ids that some
@@ -211,44 +116,6 @@ public class MovebankTools {
             out.add(m);
         }
         return out;
-    }
-
-    @Tool(description = """
-            Free-text search over studies in the mirror. Returns the
-            same compact summaries as list_studies, plus a
-            'matched_in' field per hit listing which columns the query
-            matched on (name / taxon / pi). Use when the user
-            describes studies in natural language and you don't know
-            the study id — e.g. "find albatross studies" or "studies
-            by Wikelski". Case-insensitive substring match.""")
-    public Object search(
-            @ToolParam(description = "Free-text query, e.g. 'albatross', 'Galapagos seabirds', 'Wikelski'.")
-            String query
-    ) {
-        if (query == null || query.isBlank()) {
-            return Map.of("error", "search query cannot be empty");
-        }
-        // Delegate to list_studies — its filter already does the
-        // case-insensitive substring match across name/taxon/pi. Then
-        // annotate each hit with which columns the query hit on, so
-        // the LLM can explain why each result is in the list.
-        Object result = list_studies(query);
-        if (!(result instanceof List<?> hits)) return result;
-
-        String q = query.toLowerCase();
-        List<Map<String, Object>> annotated = new ArrayList<>();
-        for (Object o : hits) {
-            if (!(o instanceof Map<?, ?> raw)) continue;
-            @SuppressWarnings("unchecked")
-            Map<String, Object> s = new LinkedHashMap<>((Map<String, Object>) raw);
-            List<String> matchedIn = new ArrayList<>();
-            if (s.get("name")  instanceof String n && n.toLowerCase().contains(q)) matchedIn.add("name");
-            if (s.get("taxon") instanceof String t && t.toLowerCase().contains(q)) matchedIn.add("taxon");
-            if (s.get("pi")    instanceof String p && p.toLowerCase().contains(q)) matchedIn.add("pi");
-            s.put("matched_in", matchedIn);
-            annotated.add(s);
-        }
-        return annotated;
     }
 
     // ── Events (summary in context, files on request) ────────────────────
@@ -292,9 +159,9 @@ public class MovebankTools {
             result.putAll(summarize(sel));
             return result;
         } catch (IllegalArgumentException | IllegalStateException e) {
-            return error(e);
+            throw e;
         } catch (Exception e) {
-            return Map.of("error", "Could not summarize events", "details", String.valueOf(e.getMessage()));
+            throw new IllegalStateException("Could not summarize events: " + e.getMessage(), e);
         }
     }
 
@@ -405,9 +272,7 @@ public class MovebankTools {
             List<String> aggregations
     ) {
         if (aggregations == null || aggregations.isEmpty()) {
-            return Map.of("error", "at least one aggregation is required",
-                          "valid_ops", List.of("count", "bbox", "min:<column>",
-                                               "max:<column>", "mean:<column>"));
+            throw new IllegalArgumentException("at least one aggregation is required; " + VALID_OPS);
         }
 
         // Parse the requested aggregations; bail fast on syntax errors so
@@ -416,11 +281,7 @@ public class MovebankTools {
         for (String s : aggregations) {
             AggSpec spec = parseAggSpec(s);
             if (spec == null) {
-                return Map.of(
-                        "error", "unknown aggregation '" + s + "'",
-                        "valid_ops", List.of("count", "bbox", "min:<column>",
-                                             "max:<column>", "mean:<column>")
-                );
+                throw new IllegalArgumentException("unknown aggregation '" + s + "'; " + VALID_OPS);
             }
             specs.add(spec);
         }
@@ -432,9 +293,9 @@ public class MovebankTools {
             result.put("aggregations", aggregate(sel, specs));
             return result;
         } catch (IllegalArgumentException | IllegalStateException e) {
-            return error(e);
+            throw e;
         } catch (Exception e) {
-            return Map.of("error", "Could not query events", "details", String.valueOf(e.getMessage()));
+            throw new IllegalStateException("Could not query events: " + e.getMessage(), e);
         }
     }
 
@@ -443,6 +304,8 @@ public class MovebankTools {
      *  others; {@code key} is the original input string used as the result
      *  key so the LLM sees the same names it asked for. */
     private record AggSpec(String op, String column, String key) {}
+
+    private static final String VALID_OPS = "valid: count, bbox, min:<column>, max:<column>, mean:<column>";
 
     private static AggSpec parseAggSpec(String s) {
         if (s == null) return null;
@@ -560,7 +423,7 @@ public class MovebankTools {
             String path
     ) {
         if (path == null || path.isBlank()) {
-            return Map.of("error", "path is required");
+            throw new IllegalArgumentException("path is required");
         }
         Path outPath = Path.of(path).toAbsolutePath();
         try {
@@ -597,12 +460,9 @@ public class MovebankTools {
             result.put("size_bytes", Files.size(outPath));
             return result;
         } catch (IllegalArgumentException | IllegalStateException e) {
-            return error(e);
+            throw e;
         } catch (Exception e) {
-            return Map.of(
-                    "error", "Could not download events to " + outPath,
-                    "details", String.valueOf(e.getMessage())
-            );
+            throw new IllegalStateException("Could not download events to " + outPath + ": " + e.getMessage(), e);
         }
     }
 
@@ -691,37 +551,11 @@ public class MovebankTools {
 
     // ── helpers ───────────────────────────────────────────────────────────
 
-    private static Map<String, Object> error(Exception e) {
-        return Map.of("error", String.valueOf(e.getMessage()));
-    }
 
     /** A metadata value, "" when missing. */
     private static String col(Map<String, String> row, String name) {
         String v = row.get(name);
         return v == null ? "" : v;
-    }
-
-    /**
-     * Rows projected to the comma-separated {@code attrs} (missing columns empty), or to the
-     * union of their keys when {@code attrs} is null; values typed by {@link #typedValue}.
-     */
-    private static List<Map<String, Object>> project(List<Map<String, String>> rows, String attrs) {
-        if (rows == null || rows.isEmpty()) return List.of();
-        List<String> cols;
-        if (attrs != null) {
-            cols = List.of(attrs.split(","));
-        } else {
-            LinkedHashSet<String> keys = new LinkedHashSet<>();
-            for (Map<String, String> r : rows) keys.addAll(r.keySet());
-            cols = new ArrayList<>(keys);
-        }
-        List<Map<String, Object>> out = new ArrayList<>();
-        for (Map<String, String> r : rows) {
-            Map<String, Object> m = new LinkedHashMap<>();
-            for (String c : cols) m.put(c, typedValue(c, col(r, c)));
-            out.add(m);
-        }
-        return out;
     }
 
     private static Long parseLongSafe(String s) {
@@ -744,19 +578,6 @@ public class MovebankTools {
         return null;
     }
 
-    /** Render a {@code "YYYY"} or {@code "YYYY–YYYY"} year range from
-     *  two timestamps; null if both blank. */
-    private static String yearRange(String first, String last) {
-        String fy = year(first), ly = year(last);
-        if (fy.isEmpty() && ly.isEmpty()) return null;
-        if (fy.equals(ly) || ly.isEmpty()) return fy;
-        if (fy.isEmpty()) return ly;
-        return fy + "–" + ly;   // en-dash
-    }
-
-    private static String year(String ts) {
-        return (ts != null && ts.length() >= 4) ? ts.substring(0, 4) : "";
-    }
 
     /** Coerce a raw CSV value to a sensible JSON type based on column
      *  name conventions. Falls back to the raw String when the cast

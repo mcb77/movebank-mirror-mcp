@@ -21,13 +21,17 @@ import static de.firetail.compat.movebank.mirror.mcp.index.Derive.integer;
  * event files, so an entry stays valid until its JSON changes.
  */
 public record StudyIndex(Study study, List<Individual> individuals, List<Deployment> deployments,
-                         List<Tag> tags, List<Place> places) {
+                         List<Tag> tags, List<Sensor> sensors, List<Place> places) {
 
-    /** {@code id} is -1 when the JSON has no readable study id. */
+    /**
+     * {@code id} is -1 when the JSON has no readable study id. {@code taxa} are the study's taxon_ids plus
+     * any other taxon its individuals have, so every tool sees the same taxa for a study.
+     */
     public record Study(long id, String name, List<String> taxa, List<String> sensorTypes,
                         Integer nIndividuals, Integer nTags, Integer nDeployments, Long nDeployedLocations,
                         String firstTimestamp, String lastTimestamp, Double mainLat, Double mainLong,
-                        String licenseType, String pi, Boolean downloadAccess) {}
+                        String licenseType, String pi, Boolean downloadAccess, String objective,
+                        String citation) {}
 
     public enum TimestampStatus {
         /** both first and last timestamp plausible */
@@ -41,7 +45,7 @@ public record StudyIndex(Study study, List<Individual> individuals, List<Deploym
     }
 
     /** One animal; fate and life stages combine all its deployments. */
-    public record Individual(long studyId, long id, String localIdentifier, String nickName, String taxon,
+    public record Individual(long studyId, long id, String localIdentifier, String nickName, String ringId, String taxon,
                              String sex, List<String> lifeStages, String firstTimestamp, String lastTimestamp,
                              Long nEvents, List<String> sensorTypes, Fate fate,
                              String mortalityType, String mortalityDate, Map<String, String> kinship,
@@ -65,11 +69,14 @@ public record StudyIndex(Study study, List<Individual> individuals, List<Deploym
     public record Deployment(long studyId, long id, Long individualId, Long tagId, String localIdentifier,
                              String lifeStage, String endType, Fate fate, Double animalMass,
                              TagMassRatio tagMassRatio, String tagManufacturer, String tagModel,
+                             String deployOnTimestamp, String deployOffTimestamp,
                              String firstTimestamp, String lastTimestamp, Long nEvents,
                              List<String> sensorTypes, String studySite) {}
 
     public record Tag(long studyId, long id, String localIdentifier, String manufacturer, String model,
-                      Double weight, Long nEvents, List<String> sensorTypes) {}
+                      Double weight, Long nEvents, Integer nDeployments, List<String> sensorTypes) {}
+
+    public record Sensor(long studyId, long id, Long tagId, String sensorType) {}
 
     public enum Role {
         STUDY_MAIN, DEPLOY_ON, CAPTURE, DEPLOY_OFF, MORTALITY, BIRTH_HATCH;
@@ -99,7 +106,8 @@ public record StudyIndex(Study study, List<Individual> individuals, List<Deploym
                 blankToNull(s.get("timestamp_last_deployed_location")),
                 main == null ? null : main[0], main == null ? null : main[1],
                 blankToNull(s.get("license_type")), blankToNull(s.get("principal_investigator_name")),
-                bool(s.get("i_have_download_access")));
+                bool(s.get("i_have_download_access")), blankToNull(s.get("study_objective")),
+                blankToNull(s.get("citation")));
 
         Map<Long, Map<String, String>> tagRows = new HashMap<>();
         List<Tag> tags = new ArrayList<>();
@@ -110,7 +118,7 @@ public record StudyIndex(Study study, List<Individual> individuals, List<Deploym
             tags.add(new Tag(studyId, id, blankToNull(t.get("local_identifier")),
                     blankToNull(t.get("manufacturer_name")), blankToNull(t.get("model")),
                     Derive.positive(t.get("weight")), integer(t.get("number_of_events")),
-                    SensorTypes.parseList(t.get("sensor_type_ids"))));
+                    intOrNull(t.get("number_of_deployments")), SensorTypes.parseList(t.get("sensor_type_ids"))));
         }
 
         // The animals' mortality fields, and which deployment is each animal's latest.
@@ -144,6 +152,7 @@ public record StudyIndex(Study study, List<Individual> individuals, List<Deploym
                     fate, Derive.positive(d.get("animal_mass")),
                     Derive.tagMassRatio(d.get("tag_mass_total"), t.get("weight"), d.get("animal_mass")),
                     blankToNull(t.get("manufacturer_name")), blankToNull(t.get("model")),
+                    blankToNull(d.get("deploy_on_timestamp")), blankToNull(d.get("deploy_off_timestamp")),
                     blankToNull(d.get("timestamp_start")), blankToNull(d.get("timestamp_end")),
                     integer(d.get("number_of_events")), SensorTypes.parseList(d.get("sensor_type_ids")),
                     blankToNull(d.get("study_site")));
@@ -172,7 +181,7 @@ public record StudyIndex(Study study, List<Individual> individuals, List<Deploym
                 if (v != null) kinship.put(k, v);
             }
             individuals.add(new Individual(studyId, id, blankToNull(i.get("local_identifier")),
-                    blankToNull(i.get("nick_name")), blankToNull(i.get("taxon_canonical_name")),
+                    blankToNull(i.get("nick_name")), blankToNull(i.get("ring_id")), blankToNull(i.get("taxon_canonical_name")),
                     Derive.sex(i.get("sex")), List.copyOf(stages),
                     blankToNull(i.get("timestamp_start")), blankToNull(i.get("timestamp_end")),
                     integer(i.get("number_of_events")), SensorTypes.parseList(i.get("sensor_type_ids")), fate,
@@ -182,8 +191,23 @@ public record StudyIndex(Study study, List<Individual> individuals, List<Deploym
             addPlace(places, Role.BIRTH_HATCH, i.get("birth_hatch_latitude"), i.get("birth_hatch_longitude"), studyId, id, null);
         }
 
+        List<String> taxa = new ArrayList<>(study.taxa());
+        for (Individual i : individuals) if (i.taxon() != null && !taxa.contains(i.taxon())) taxa.add(i.taxon());
+        if (taxa.size() > study.taxa().size()) {
+            study = new Study(study.id(), study.name(), List.copyOf(taxa), study.sensorTypes(), study.nIndividuals(),
+                    study.nTags(), study.nDeployments(), study.nDeployedLocations(), study.firstTimestamp(),
+                    study.lastTimestamp(), study.mainLat(), study.mainLong(), study.licenseType(), study.pi(),
+                    study.downloadAccess(), study.objective(), study.citation());
+        }
+        List<Sensor> sensors = new ArrayList<>();
+        for (Map<String, String> r : rows(sj.sensors)) {
+            Long id = integer(r.get("id"));
+            if (id != null) {
+                sensors.add(new Sensor(studyId, id, integer(r.get("tag_id")), SensorTypes.normalise(r.get("sensor_type_id"))));
+            }
+        }
         return new StudyIndex(study, List.copyOf(individuals), List.copyOf(deployments), List.copyOf(tags),
-                List.copyOf(places));
+                List.copyOf(sensors), List.copyOf(places));
     }
 
     /** True when deployment a ends later than b: by end, then start timestamp, then id. */

@@ -56,13 +56,7 @@ public class MetadataTools {
             - license_records_without_metadata: accepted-license records of studies whose metadata
               is not in the mirror; they are not part of any other number.""")
     public Object mirror_overview() {
-        MetadataIndex.Snapshot snap;
-        try {
-            snap = index.snapshot();
-        } catch (IllegalStateException e) {
-            return Map.of("error", String.valueOf(e.getMessage()));
-        }
-        return overview(snap);
+        return overview(index.snapshot());
     }
 
     static final String IMPLAUSIBLE_YEAR = "implausible (before " + Derive.FIRST_PLAUSIBLE_YEAR + " or future)";
