@@ -11,6 +11,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -91,7 +92,7 @@ class CrossStudyToolsTest {
         return tools.find_individuals((String) a.get("taxon"), (String) a.get("sex"), (String) a.get("life_stage"),
                 (String) a.get("fate"), (String) a.get("time_window"), (Double) a.get("near_lat"),
                 (Double) a.get("near_long"), (Double) a.get("radius_km"), (String) a.get("near_what"),
-                (Long) a.get("min_events"), (Double) a.get("min_span_days"), (Boolean) a.get("has_kinship_notes"),
+                (Long) a.get("min_events"), (Double) a.get("min_span_days"), (Boolean) a.get("has_kinship_notes"), (Boolean) a.get("has_kinship_links"),
                 (Double) a.get("min_tag_mass_ratio"), (String) a.get("sort"), null, null);
     }
 
@@ -213,7 +214,7 @@ class CrossStudyToolsTest {
     // ── count_by ──
 
     private Map<String, Object> count(String entity, List<String> by) {
-        return tools.count_by(entity, String.join(",", by), null, null, null, null, null, null);
+        return tools.count_by(entity, String.join(",", by), null, null, null, null, null, null, null);
     }
 
     private static List<Map<String, Object>> groups(Map<String, Object> r) {
@@ -259,17 +260,17 @@ class CrossStudyToolsTest {
 
     @Test
     void topAndOtherAndFilters() {
-        Map<String, Object> r = tools.count_by("individuals", "taxon", null, null, null, null, null, 1);
+        Map<String, Object> r = tools.count_by("individuals", "taxon", null, null, null, null, null, null, 1);
         assertEquals(1, groups(r).size());
         assertEquals(Map.of("groups", 2, "count", 3L), r.get("other"));
 
-        r = tools.count_by("individuals", "sex", null, null, "dead", null, null, null);
+        r = tools.count_by("individuals", "sex", null, null, "dead", null, null, null, null);
         assertEquals(2L, r.get("total"));
-        r = tools.count_by("individuals", "sex", "ciconia", null, null, null, null, null);
+        r = tools.count_by("individuals", "sex", "ciconia", null, null, null, null, null, null);
         assertEquals(2L, r.get("total"));
-        r = tools.count_by("individuals", "sex", null, null, null, "acceleration", null, null);
+        r = tools.count_by("individuals", "sex", null, null, null, "acceleration", null, null, null);
         assertEquals(1L, r.get("total"));
-        r = tools.count_by("tags", "manufacturer", null, null, null, null, 42L, null);
+        r = tools.count_by("tags", "manufacturer", null, null, null, null, 42L, null, null);
         assertEquals(2L, r.get("total"));
     }
 
@@ -281,13 +282,114 @@ class CrossStudyToolsTest {
         assertThrows(IllegalArgumentException.class, () -> count("individuals", List.of("sex", "sex")));
         assertThrows(IllegalArgumentException.class, () -> count("individuals", List.of()));
         assertThrows(IllegalArgumentException.class,
-                () -> tools.count_by("tags", "model", "larus", null, null, null, null, null));
+                () -> tools.count_by("tags", "model", "larus", null, null, null, null, null, null));
         assertThrows(IllegalArgumentException.class,
-                () -> tools.count_by("studies", "license", null, "f", null, null, null, null));
+                () -> tools.count_by("studies", "license", null, "f", null, null, null, null, null));
         assertThrows(IllegalArgumentException.class,
-                () -> tools.count_by("studies", "license", null, null, null, null, 1L, null));
+                () -> tools.count_by("studies", "license", null, null, null, null, 1L, null, null));
         assertThrows(IllegalArgumentException.class,
-                () -> tools.count_by("studies", "license", null, null, null, null, null, 0));
+                () -> tools.count_by("studies", "license", null, null, null, null, null, null, 0));
+    }
+
+    @Test
+    void countWithinATimeWindow() {
+        // G1 (2015-04-01..2016-04-01) and G2 (2015-04-01..05-01) overlap; S6 (2019) does not;
+        // G3 has no timestamps and S5 ends in 2099: not evaluable
+        Map<String, Object> r = tools.count_by("individuals", "taxon", null, null, null, null, null,
+                "2015-04-15/2015-04-20", null);
+        assertEquals(2L, r.get("total"));
+        assertEquals(List.of(Map.of("taxon", "Larus fuscus", "count", 2L)), groups(r));
+        assertEquals(Map.of("time_window", 2L), r.get("excluded_not_evaluable"));
+        r = tools.count_by("individuals", "sex", null, null, null, null, null, "2019-06-01/", null);
+        assertEquals(1L, r.get("total")); // S6
+        // the taxon filter is checked first: G3 (no taxon) counts under taxon, not time_window
+        r = tools.count_by("individuals", "sex", "larus", null, null, null, null, "2015-04-15/2015-04-20", null);
+        assertEquals(Map.of("taxon", 1L, "time_window", 0L), r.get("excluded_not_evaluable"));
+        // deployments and studies here have no plausible end: all not evaluable, none counted
+        r = tools.count_by("deployments", "fate", null, null, null, null, null, "2015/2016", null);
+        assertEquals(0L, r.get("total"));
+        assertEquals(Map.of("time_window", 3L), r.get("excluded_not_evaluable"));
+        assertThrows(IllegalArgumentException.class,
+                () -> tools.count_by("tags", "manufacturer", null, null, null, null, null, "2015/2016", null));
+        assertThrows(IllegalArgumentException.class,
+                () -> tools.count_by("individuals", "sex", null, null, null, null, null, "spring", null));
+    }
+
+    @Test
+    void aFailingWindowWinsOverAMissingTaxon() throws Exception {
+        // N has no taxon and was tracked in 2019 only: the window rules it out, so it is not "lost to the taxon"
+        study(row("id", "55", "name", "No taxon"),
+                List.of(row("id", "1", "local_identifier", "N", "timestamp_start", "2019-01-01 00:00:00.000",
+                        "timestamp_end", "2019-02-01 00:00:00.000")),
+                List.of(row("id", "1", "individual_id", "1", "timestamp_start", "2015-04-10 00:00:00.000",
+                                "timestamp_end", "2015-04-12 00:00:00.000"),
+                        row("id", "2", "individual_id", "1", "timestamp_start", "2016-01-01 00:00:00.000",
+                                "timestamp_end", "2016-02-01 00:00:00.000")),
+                List.of());
+        reload();
+        Map<String, Object> r = tools.count_by("individuals", "sex", "larus", null, null, null, null, "2015-04-15/2015-04-20", null);
+        assertEquals(Map.of("taxon", 1L, "time_window", 0L), r.get("excluded_not_evaluable")); // G3 only
+        // deployments use their own period, not the animal's (N: 2019): only deployment 1 overlaps
+        r = tools.count_by("deployments", "study", null, null, null, null, 55L, "2015-04-01/2015-04-30", null);
+        assertEquals(1L, r.get("total"));
+        assertEquals(Map.of("time_window", 0L), r.get("excluded_not_evaluable"));
+    }
+
+    @Test
+    void studiesInATimeWindow() throws Exception {
+        study(row("id", "55", "name", "Window", "timestamp_first_deployed_location", "2010-01-01 00:00:00.000",
+                        "timestamp_last_deployed_location", "2012-01-01 00:00:00.000"),
+                List.of(), List.of(), List.of());
+        reload();
+        Map<String, Object> r = tools.count_by("studies", "license", null, null, null, null, null, "2011-06-01/2011-07-01", null);
+        assertEquals(1L, r.get("total"));
+        assertEquals(Map.of("time_window", 2L), r.get("excluded_not_evaluable"));
+        r = tools.count_by("studies", "license", null, null, null, null, null, "2013/", null);
+        assertEquals(0L, r.get("total"));
+    }
+
+    @Test
+    void manufacturerSpellingsAreMerged() throws Exception {
+        study(row("id", "55", "name", "Makers"), List.of(row("id", "1", "local_identifier", "A")),
+                List.of(row("id", "1", "individual_id", "1", "tag_id", "1"), row("id", "2", "individual_id", "1", "tag_id", "2"),
+                        row("id", "3", "individual_id", "1", "tag_id", "3"), row("id", "4", "individual_id", "1", "tag_id", "4"),
+                        row("id", "5", "individual_id", "1", "tag_id", "5")),
+                List.of(row("id", "1", "manufacturer_name", "e-obs GmbH"), row("id", "2", "manufacturer_name", "E-Obs"),
+                        row("id", "3", "manufacturer_name", "e-obs GmbH"), row("id", "4", "manufacturer_name", "None"),
+                        row("id", "5", "manufacturer_name", "Quectel")));
+        reload();
+        Map<String, Object> r = tools.count_by("deployments", "manufacturer", null, null, null, null, 55L, null, null);
+        Map<String, Object> eobs = new LinkedHashMap<>();
+        eobs.put("manufacturer", "e-obs");
+        eobs.put("manufacturer_spellings", Map.of("e-obs GmbH", 2L, "E-Obs", 1L));
+        eobs.put("count", 3L);
+        assertEquals(List.of(eobs, Map.of("manufacturer", "not recorded", "count", 1L),
+                Map.of("manufacturer", "Quectel", "count", 1L)), groups(r));
+        assertEquals(List.of("e-obs GmbH", "E-Obs"),
+                List.copyOf(((Map<String, Long>) groups(r).get(0).get("manufacturer_spellings")).keySet()));
+        // with two dimensions only the maker's name, no spellings
+        r = tools.count_by("deployments", "manufacturer,sex", null, null, null, null, 55L, null, null);
+        assertEquals(Map.of("manufacturer", "e-obs", "sex", "unknown", "count", 3L), groups(r).get(0));
+        r = tools.count_by("tags", "manufacturer", null, null, null, null, 55L, null, null);
+        assertEquals(3L, groups(r).get(0).get("count"));
+    }
+
+    @Test
+    void inferredKinshipLinks() throws Exception {
+        study(row("id", "55", "name", "Kin"),
+                List.of(row("id", "1", "local_identifier", "22728", "mates", "22726"),
+                        row("id", "2", "local_identifier", "22726"),
+                        row("id", "3", "local_identifier", "22729", "mates", "nobody")),
+                List.of(), List.of());
+        reload();
+        Map<String, Object> p = find(Map.of("has_kinship_links", true));
+        assertEquals(List.of("55/1"), animals(p));
+        Map<String, Object> link = ((List<Map<String, Object>>) ((List<Map<String, Object>>) p.get("items")).get(0)
+                .get("kinship_links_inferred")).get(0);
+        assertEquals(Map.of("relation", "mates", "note_token", "22726", "individual_id", 2L, "local_identifier", "22726",
+                "matched_on", "local_identifier", "match", "exact", "candidates", 1), link);
+        // has notes but no link: 42/1 ("G0?") and 55/3
+        assertEquals(List.of("42/1", "55/3"), animals(find(Map.of("has_kinship_notes", true, "has_kinship_links", false))));
     }
 
     private void reload() {
@@ -347,7 +449,7 @@ class CrossStudyToolsTest {
     @Test
     void aDeathCountsOnceAcrossDeployments() throws Exception {
         twoDeployments();
-        Map<String, Object> r = tools.count_by("deployments", "fate", null, null, null, null, 88L, null);
+        Map<String, Object> r = tools.count_by("deployments", "fate", null, null, null, null, 88L, null, null);
         assertEquals(List.of(Map.of("fate", "unrecorded", "count", 2L), Map.of("fate", "dead", "count", 1L)), groups(r));
     }
 
@@ -361,10 +463,10 @@ class CrossStudyToolsTest {
 
     @Test
     void countFiltersSayWhatTheyCouldNotCheck() {
-        Map<String, Object> r = tools.count_by("individuals", "sex", "larus", null, null, null, null, null);
+        Map<String, Object> r = tools.count_by("individuals", "sex", "larus", null, null, null, null, null, null);
         assertEquals(2L, r.get("total"));
         assertEquals(Map.of("taxon", 1L), r.get("excluded_not_evaluable")); // G3 has no taxon
-        r = tools.count_by("individuals", "sex", null, null, null, "gps", null, null);
+        r = tools.count_by("individuals", "sex", null, null, null, "gps", null, null, null);
         assertEquals(3L, r.get("total"));
         assertEquals(Map.of("sensor_type", 2L), r.get("excluded_not_evaluable")); // G3, S6 have no sensor types
     }
@@ -374,9 +476,9 @@ class CrossStudyToolsTest {
         twoDeployments();
         study(row("id", "89", "name", "Other", "license_type", "CC_BY"), List.of(), List.of(), List.of());
         reload();
-        Map<String, Object> r = tools.count_by("study", "license", null, null, null, null, null, null);
+        Map<String, Object> r = tools.count_by("study", "license", null, null, null, null, null, null, null);
         assertTrue(groups(r).contains(Map.of("license", "CC_BY", "count", 2L)), groups(r).toString());
-        r = tools.count_by("individual", "taxon,fate", null, null, null, null, null, null);
+        r = tools.count_by("individual", "taxon,fate", null, null, null, null, null, null, null);
         assertEquals(List.of("taxon", "fate"), r.get("group_by"));
     }
 }

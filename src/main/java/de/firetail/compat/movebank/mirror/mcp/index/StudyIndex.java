@@ -49,7 +49,7 @@ public record StudyIndex(Study study, List<Individual> individuals, List<Deploym
                              String sex, List<String> lifeStages, String firstTimestamp, String lastTimestamp,
                              Long nEvents, List<String> sensorTypes, Fate fate,
                              String mortalityType, String mortalityDate, Map<String, String> kinship,
-                             List<Long> deploymentIds) {
+                             List<KinshipLink> kinshipLinks, List<Long> deploymentIds) {
 
         public TimestampStatus timestampStatus(LocalDate today) {
             if (firstTimestamp == null && lastTimestamp == null) return TimestampStatus.NONE;
@@ -72,6 +72,17 @@ public record StudyIndex(Study study, List<Individual> individuals, List<Deploym
                              String deployOnTimestamp, String deployOffTimestamp,
                              String firstTimestamp, String lastTimestamp, Long nEvents,
                              List<String> sensorTypes, String studySite) {}
+
+    /**
+     * A kinship note token that names another animal of the same study: inferred, never recorded as a link.
+     * {@code relation} is the note field of the animal that holds the note ("parents": the target is its
+     * parent). {@code match} is "exact" (the token is the whole field, ignoring case) or "word" (a token with a
+     * letter and a digit, 3+ characters, is one word of the field, e.g. "HL452" in "Jonas HL452 (3083)").
+     * {@code candidates} is how many animals the token matched: above 1, the links of that token are
+     * alternatives, not several relatives.
+     */
+    public record KinshipLink(String relation, String token, long individualId, String localIdentifier,
+                              String matchedField, String match, int candidates) {}
 
     public record Tag(long studyId, long id, String localIdentifier, String manufacturer, String model,
                       Double weight, Long nEvents, Integer nDeployments, List<String> sensorTypes) {}
@@ -186,10 +197,12 @@ public record StudyIndex(Study study, List<Individual> individuals, List<Deploym
                     blankToNull(i.get("timestamp_start")), blankToNull(i.get("timestamp_end")),
                     integer(i.get("number_of_events")), SensorTypes.parseList(i.get("sensor_type_ids")), fate,
                     blankToNull(i.get("mortality_type")), blankToNull(i.get("mortality_date")),
-                    Collections.unmodifiableMap(kinship), List.copyOf(depIds)));
+                    Collections.unmodifiableMap(kinship), List.of(), List.copyOf(depIds)));
             addPlace(places, Role.MORTALITY, i.get("mortality_latitude"), i.get("mortality_longitude"), studyId, id, null);
             addPlace(places, Role.BIRTH_HATCH, i.get("birth_hatch_latitude"), i.get("birth_hatch_longitude"), studyId, id, null);
         }
+
+        individuals = Kinship.link(individuals);
 
         List<String> taxa = new ArrayList<>(study.taxa());
         for (Individual i : individuals) if (i.taxon() != null && !taxa.contains(i.taxon())) taxa.add(i.taxon());

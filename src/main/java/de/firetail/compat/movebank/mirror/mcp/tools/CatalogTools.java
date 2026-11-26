@@ -2,6 +2,7 @@ package de.firetail.compat.movebank.mirror.mcp.tools;
 
 import de.firetail.compat.movebank.mirror.mcp.index.Derive;
 import de.firetail.compat.movebank.mirror.mcp.index.Derive.Fate;
+import de.firetail.compat.movebank.mirror.mcp.index.Manufacturers;
 import de.firetail.compat.movebank.mirror.mcp.index.MetadataIndex;
 import de.firetail.compat.movebank.mirror.mcp.index.SensorTypes;
 import de.firetail.compat.movebank.mirror.mcp.index.StudyIndex;
@@ -399,9 +400,11 @@ public class CatalogTools {
             List the individuals, deployments, tags or sensors of one study, paged like list_studies.
             Individuals: id, local identifier, nickname, taxon, sex (f/m/unknown), life stages,
             first/last timestamp with timestamp_status (ok, partial, implausible, none), located
-            events, sensor types, fate, mortality type/date, kinship notes (free text, not linked
-            ids), deployment ids, ring id. Deployments: tag and individual, deploy on/off, end type, fate,
-            animal mass, tag mass ratio with its source, tag manufacturer/model, study site.
+            events, sensor types, fate, mortality type/date, kinship notes (free text) with
+            kinship_links_inferred (see find_individuals), deployment ids, ring id. Deployments: tag and individual, deploy on/off, end type, fate,
+            animal mass, tag mass ratio with its source, tag manufacturer/model (with
+            tag_manufacturer_normalised when spellings of one maker are merged), study site. Tags:
+            manufacturer with manufacturer_normalised likewise.
             Filters (optional, AND): sex and taxon for individuals; fate and time_window for
             individuals and deployments.
             fate: dead = mortality recorded (type other than "unknown", or a date) or the deployment
@@ -556,8 +559,33 @@ public class CatalogTools {
         put(m, "mortality_type", i.mortalityType());
         put(m, "mortality_date", i.mortalityDate());
         put(m, "kinship_notes", i.kinship());
+        put(m, "kinship_links_inferred", kinshipLinks(i.kinshipLinks()));
         put(m, "deployment_ids", i.deploymentIds());
         return m;
+    }
+
+    /** Inferred kinship links as rows; empty list when there are none (put() drops it). */
+    static List<Map<String, Object>> kinshipLinks(List<StudyIndex.KinshipLink> links) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (StudyIndex.KinshipLink l : links) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("relation", l.relation());
+            m.put("note_token", l.token());
+            m.put("individual_id", l.individualId());
+            put(m, "local_identifier", l.localIdentifier());
+            m.put("matched_on", l.matchedField());
+            m.put("match", l.match());
+            m.put("candidates", l.candidates());
+            out.add(m);
+        }
+        return out;
+    }
+
+    /** The maker's display name when the table merges this spelling with others and names it differently. */
+    static void putManufacturer(Map<String, Object> m, String field, String raw) {
+        put(m, field, raw);
+        String label = Manufacturers.label(Manufacturers.key(raw));
+        if (label != null && !label.equals(raw)) m.put(field + "_normalised", label);
     }
 
     static Map<String, Object> deploymentRow(Deployment d) {
@@ -583,7 +611,7 @@ public class CatalogTools {
         } else {
             m.put("tag_mass_ratio_missing", r.reason());
         }
-        put(m, "tag_manufacturer", d.tagManufacturer());
+        putManufacturer(m, "tag_manufacturer", d.tagManufacturer());
         put(m, "tag_model", d.tagModel());
         put(m, "study_site", d.studySite());
         return m;
@@ -593,7 +621,7 @@ public class CatalogTools {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", t.id());
         put(m, "local_identifier", t.localIdentifier());
-        put(m, "manufacturer", t.manufacturer());
+        putManufacturer(m, "manufacturer", t.manufacturer());
         put(m, "model", t.model());
         put(m, "weight_g", t.weight());
         put(m, "events", t.nEvents());

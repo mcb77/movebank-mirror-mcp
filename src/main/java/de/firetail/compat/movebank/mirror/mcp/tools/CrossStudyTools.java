@@ -2,6 +2,7 @@ package de.firetail.compat.movebank.mirror.mcp.tools;
 
 import de.firetail.compat.movebank.mirror.mcp.index.Derive;
 import de.firetail.compat.movebank.mirror.mcp.index.Derive.Fate;
+import de.firetail.compat.movebank.mirror.mcp.index.Manufacturers;
 import de.firetail.compat.movebank.mirror.mcp.index.MetadataIndex;
 import de.firetail.compat.movebank.mirror.mcp.index.StudyIndex;
 import de.firetail.compat.movebank.mirror.mcp.index.StudyIndex.Deployment;
@@ -83,7 +84,18 @@ public class CrossStudyTools {
             - min_tag_mass_ratio: the highest evaluable ratio over the animal's deployments (tag
               mass = tag_mass_total, else tag weight; animal mass from the deployment; no ratio when
               either is missing or zero, or above 50 %).
-            - kinship notes are free text and do not link to other animals' ids.
+            - kinship notes are free text. kinship_links_inferred are guesses, not recorded links: a
+              note token that equals another animal's local identifier, ring id or nickname in the
+              same study (match=exact, ignoring case), or a token of 3+ characters with a letter and a
+              digit that is one word of such a field (match=word, e.g. "HL452" in "Jonas HL452
+              (3083)"). Tokens naming the animal itself or more than 3 animals are not linked. Say
+              "inferred" when you use them.
+              - Links go one way: from the animal whose note names the other. relation is that
+                note's field (relation=parents: the linked animal is this one's parent). An animal
+                named only in someone else's note has no link itself; has_kinship_links finds the
+                animals holding the notes.
+              - candidates > 1: the token matched several animals and its links are alternatives,
+                not several relatives. Don't count them as relatives.
             - located_events counts located events within deployments only, not acceleration.""")
     public Map<String, Object> find_individuals(
             @ToolParam(required = false, description = "Substring of the Latin taxon name, e.g. 'Ciconia'.")
@@ -110,6 +122,8 @@ public class CrossStudyTools {
             Double min_span_days,
             @ToolParam(required = false, description = "true: only animals with kinship notes (parents, offspring, siblings, mates).")
             Boolean has_kinship_notes,
+            @ToolParam(required = false, description = "true: only animals whose own kinship notes link (inferred) to another animal.")
+            Boolean has_kinship_links,
             @ToolParam(required = false, description = "Minimum tag-to-body-mass ratio as a fraction, e.g. 0.03 for 3 %.")
             Double min_tag_mass_ratio,
             @ToolParam(required = false, description = "Sort by: events (default, most first), span (longest first), first " +
@@ -172,6 +186,7 @@ public class CrossStudyTools {
                 if (sexF != null && !sexF.equals(i.sex())) continue;
                 if (fateF != null && fateF != i.fate()) continue;
                 if (has_kinship_notes != null && has_kinship_notes == i.kinship().isEmpty()) continue;
+                if (has_kinship_links != null && has_kinship_links == i.kinshipLinks().isEmpty()) continue;
                 if (min_events != null && (i.nEvents() == null || i.nEvents() < min_events)) continue;
                 // sparse filters: a value that fails excludes the animal; a filter that can't be
                 // evaluated only counts when every filter that could be evaluated passed
@@ -294,6 +309,7 @@ public class CrossStudyTools {
             m.put("tag_mass_source", a.heaviest().tagMassRatio().tagMassSource());
         }
         put(m, "kinship_notes", i.kinship());
+        put(m, "kinship_links_inferred", CatalogTools.kinshipLinks(i.kinshipLinks()));
         if (a.near() != null) {
             Map<String, Object> n = new LinkedHashMap<>();
             n.put("matched", a.near().role().label());
@@ -335,11 +351,20 @@ public class CrossStudyTools {
               types, an animal's life stages); then each entity counts once per group and
               sum_of_counts exceeds total. Never add such counts up as if they were animals.
             - fate has no "alive"; life_stage is free text as entered in Movebank.
-            - Filters (taxon, sex, fate, sensor_type, study_id) narrow what is counted; total is
-              after filtering. excluded_not_evaluable counts, per filter, entities left out because
-              the filter could not be checked (no taxon recorded, no sensor type recorded): say how
-              big it is, e.g. "of the animals with a recorded taxon".
-            - license values are normalised (cc-by and CC_BY are one group).""")
+            - Filters (taxon, sex, fate, sensor_type, study_id, time_window) narrow what is counted;
+              total is after filtering. excluded_not_evaluable counts, per filter, entities left out
+              because the filter could not be checked (no taxon or sensor type recorded, no plausible
+              first and last timestamp): say how big it is, e.g. "of the animals with a recorded
+              taxon".
+            - time_window: studies, individuals and deployments whose tracking period (first..last
+              timestamp; studies: first..last deployed location) overlaps it. That is not proof of
+              data inside the window: a 2005-2020 study counts for spring 2015. Only timestamps 1980
+              to today count and both ends are needed; excluded_not_evaluable.time_window is often
+              larger than total, so say the count covers only entities with a known period.
+            - license values are normalised (cc-by and CC_BY are one group).
+            - manufacturer groups merge spellings of one maker (case, punctuation, Inc/Ltd/GmbH,
+              typos and known abbreviations such as ATS, CTT, BAS); with group_by=manufacturer
+              alone, each merged group lists its raw spellings with counts. Not merged when unsure (e.g. "Microwave Technology").""")
     public Map<String, Object> count_by(
             @ToolParam(description = "What to count: studies, individuals, deployments or tags.")
             String entity,
@@ -355,6 +380,9 @@ public class CrossStudyTools {
             String sensor_type,
             @ToolParam(required = false, description = "Only this study.")
             Long study_id,
+            @ToolParam(required = false, description = "Studies, individuals, deployments: only those whose first..last timestamp " +
+                                                       "overlaps this UTC window 'from/to', e.g. '2015-03-01/2015-05-31'; either side may be empty.")
+            String time_window,
             @ToolParam(required = false, description = "How many groups to list (default 20, at most 500); the rest go to 'other'.")
             Integer top
     ) {
@@ -384,6 +412,8 @@ public class CrossStudyTools {
         if (sexF != null && !List.of("f", "m", "unknown").contains(sexF)) throw new IllegalArgumentException("sex must be f, m or unknown");
         Fate fateF = arg(fate) == null ? null : CatalogTools.parseFate(fate);
         if (taxonF != null && ent.equals("tags")) throw new IllegalArgumentException("taxon does not filter tags");
+        String[] window = arg(time_window) == null ? null : MovebankTools.parseTimeWindow(time_window);
+        if (window != null && ent.equals("tags")) throw new IllegalArgumentException("time_window does not filter tags");
         if ((sexF != null || fateF != null) && !(ent.equals("individuals") || ent.equals("deployments"))) {
             throw new IllegalArgumentException("sex and fate filter individuals and deployments only");
         }
@@ -396,6 +426,9 @@ public class CrossStudyTools {
         Map<String, Long> notEvaluable = new LinkedHashMap<>();
         if (taxonF != null) notEvaluable.put("taxon", 0L);
         if (sensorF != null) notEvaluable.put("sensor_type", 0L);
+        if (window != null) notEvaluable.put("time_window", 0L);
+        // manufacturer key → raw spelling → count, for labels and the spellings list
+        Map<String, Map<String, Long>> spellings = new HashMap<>();
 
         // each counted entity → its values per dimension
         List<List<List<String>>> rows = new ArrayList<>();
@@ -405,7 +438,8 @@ public class CrossStudyTools {
             String studyLabel = s.id() + " " + s.name();
             switch (ent) {
                 case "studies" -> {
-                    String why = sparse(taxonF, s.taxa(), sensorF, s.sensorTypes());
+                    String why = sparse(taxonF, s.taxa(), sensorF, s.sensorTypes(),
+                            window, s.firstTimestamp(), s.lastTimestamp(), today);
                     if (why == FAILS) continue;
                     if (why != null) { notEvaluable.merge(why, 1L, Long::sum); continue; }
                     rows.add(values(groupBy, d -> switch (d) {
@@ -419,7 +453,8 @@ public class CrossStudyTools {
                     for (Individual i : si.individuals()) {
                         if (sexF != null && !sexF.equals(i.sex())) continue;
                         if (fateF != null && fateF != i.fate()) continue;
-                        String why = sparse(taxonF, i.taxon() == null ? List.of() : List.of(i.taxon()), sensorF, i.sensorTypes());
+                        String why = sparse(taxonF, i.taxon() == null ? List.of() : List.of(i.taxon()), sensorF, i.sensorTypes(),
+                                window, i.firstTimestamp(), i.lastTimestamp(), today);
                         if (why == FAILS) continue;
                         if (why != null) { notEvaluable.merge(why, 1L, Long::sum); continue; }
                         rows.add(values(groupBy, d -> switch (d) {
@@ -443,7 +478,8 @@ public class CrossStudyTools {
                         String depSex = i == null ? "unknown" : i.sex();
                         if (sexF != null && !sexF.equals(depSex)) continue;
                         if (fateF != null && fateF != dep.fate()) continue;
-                        String why = sparse(taxonF, depTaxon == null ? List.of() : List.of(depTaxon), sensorF, dep.sensorTypes());
+                        String why = sparse(taxonF, depTaxon == null ? List.of() : List.of(depTaxon), sensorF, dep.sensorTypes(),
+                                window, dep.firstTimestamp(), dep.lastTimestamp(), today);
                         if (why == FAILS) continue;
                         if (why != null) { notEvaluable.merge(why, 1L, Long::sum); continue; }
                         rows.add(values(groupBy, d -> switch (d) {
@@ -452,7 +488,7 @@ public class CrossStudyTools {
                             case "fate" -> List.of(dep.fate().label());
                             case "end_type" -> one(dep.endType());
                             case "life_stage" -> one(dep.lifeStage());
-                            case "manufacturer" -> one(dep.tagManufacturer());
+                            case "manufacturer" -> manufacturer(dep.tagManufacturer(), spellings);
                             case "start_year" -> List.of(startYear(dep.firstTimestamp(), today));
                             case "sensor_type" -> orNotRecorded(dep.sensorTypes());
                             default -> List.of(studyLabel);
@@ -461,11 +497,11 @@ public class CrossStudyTools {
                 }
                 default -> {
                     for (Tag t : si.tags()) {
-                        String why = sparse(null, List.of(), sensorF, t.sensorTypes());
+                        String why = sparse(null, List.of(), sensorF, t.sensorTypes(), null, null, null, today);
                         if (why == FAILS) continue;
                         if (why != null) { notEvaluable.merge(why, 1L, Long::sum); continue; }
                         rows.add(values(groupBy, d -> switch (d) {
-                            case "manufacturer" -> one(t.manufacturer());
+                            case "manufacturer" -> manufacturer(t.manufacturer(), spellings);
                             case "model" -> one(t.model());
                             case "sensor_type" -> orNotRecorded(t.sensorTypes());
                             default -> List.of(studyLabel);
@@ -500,7 +536,17 @@ public class CrossStudyTools {
                 continue;
             }
             Map<String, Object> g = new LinkedHashMap<>();
-            for (int j = 0; j < groupBy.size(); j++) g.put(groupBy.get(j), e.getKey().get(j));
+            for (int j = 0; j < groupBy.size(); j++) {
+                String v = e.getKey().get(j);
+                if (groupBy.get(j).equals("manufacturer") && spellings.containsKey(v)) {
+                    Map<String, Long> raw = spellings.get(v);
+                    g.put("manufacturer", manufacturerLabel(v, raw));
+                    // the spellings are counted over all groups, so only list them when they are this group's
+                    if (raw.size() > 1 && groupBy.size() == 1) g.put("manufacturer_spellings", sortedByCount(raw));
+                } else {
+                    g.put(groupBy.get(j), v);
+                }
+            }
             g.put("count", e.getValue());
             groups.add(g);
         }
@@ -533,7 +579,8 @@ public class CrossStudyTools {
      * The taxon and sensor-type filters of count_by: FAILS when a value fails a filter, the name of the
      * first filter that can't be checked when every checkable one passed, null when all pass.
      */
-    private static String sparse(String taxonF, List<String> taxa, String sensorF, List<String> sensors) {
+    private static String sparse(String taxonF, List<String> taxa, String sensorF, List<String> sensors,
+                                 String[] window, String first, String last, LocalDate today) {
         String unevaluable = null;
         if (taxonF != null) {
             if (taxa.isEmpty()) unevaluable = "taxon";
@@ -543,7 +590,34 @@ public class CrossStudyTools {
             if (sensors.isEmpty()) unevaluable = firstOf(unevaluable, "sensor_type");
             else if (!sensors.contains(sensorF)) return FAILS;
         }
+        if (window != null) {
+            String a = plausible(first, today), b = plausible(last, today);
+            if (a == null || b == null) unevaluable = firstOf(unevaluable, "time_window");
+            else if (!CatalogTools.overlaps(a, b, window, new long[1])) return FAILS;
+        }
         return unevaluable;
+    }
+
+    /** Group value of a manufacturer: its maker key (recording the raw spelling), or "not recorded". */
+    private static List<String> manufacturer(String raw, Map<String, Map<String, Long>> spellings) {
+        String key = Manufacturers.key(raw);
+        if (key == null) return List.of(NOT_RECORDED);
+        spellings.computeIfAbsent(key, k -> new HashMap<>()).merge(raw.trim(), 1L, Long::sum);
+        return List.of(key);
+    }
+
+    /** The table's name for a maker, else its most frequent spelling (ties: alphabetical). */
+    private static String manufacturerLabel(String key, Map<String, Long> raw) {
+        String label = Manufacturers.label(key);
+        return label != null ? label : sortedByCount(raw).keySet().iterator().next();
+    }
+
+    private static Map<String, Long> sortedByCount(Map<String, Long> raw) {
+        Map<String, Long> out = new LinkedHashMap<>();
+        raw.entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()))
+                .forEach(e -> out.put(e.getKey(), e.getValue()));
+        return out;
     }
 
     private static List<List<String>> values(List<String> dims, Function<String, List<String>> of) {

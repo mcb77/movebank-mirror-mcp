@@ -231,6 +231,19 @@ class CatalogToolsTest {
     }
 
     @Test
+    void rowsNameTheMakerWhenSpellingsAreMerged() {
+        Map<String, Object> m = new java.util.LinkedHashMap<>();
+        CatalogTools.putManufacturer(m, "tag_manufacturer", "Microwave Telemtry Inc");
+        assertEquals(Map.of("tag_manufacturer", "Microwave Telemtry Inc", "tag_manufacturer_normalised", "Microwave Telemetry"), m);
+        m.clear();
+        CatalogTools.putManufacturer(m, "manufacturer", "Lotek"); // already the maker's name
+        assertEquals(Map.of("manufacturer", "Lotek"), m);
+        m.clear();
+        CatalogTools.putManufacturer(m, "manufacturer", "UvA-BiTS"); // no merged spellings
+        assertEquals(Map.of("manufacturer", "UvA-BiTS"), m);
+    }
+
+    @Test
     void listEntitiesRejectsWhatDoesNotApply() {
         Exception e = assertThrows(IllegalArgumentException.class, () -> entities("individuals", null, "alive", null, null));
         assertTrue(e.getMessage().contains("no 'alive'"), e.getMessage());
