@@ -4,10 +4,15 @@ import de.firetail.compat.movebank.mirror.mcp.tools.CatalogTools;
 import de.firetail.compat.movebank.mirror.mcp.tools.CrossStudyTools;
 import de.firetail.compat.movebank.mirror.mcp.tools.MetadataTools;
 import de.firetail.compat.movebank.mirror.mcp.tools.MovebankTools;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.modelcontextprotocol.json.jackson.JacksonMcpJsonMapper;
+import io.modelcontextprotocol.spec.McpServerTransportProviderBase;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 
 import java.util.Arrays;
@@ -80,6 +85,17 @@ public class McpServerApplication {
         if (Arrays.asList(args).contains("--stdio")) return true;
         String env = System.getenv("MOVEBANK_MIRROR_MCP_STDIO");
         return env != null && env.equalsIgnoreCase("true");
+    }
+
+    /**
+     * In stdio mode, the SDK's stdio transport wrapped so that replies to parallel tool calls aren't lost (see
+     * {@link StdioTransport}). Replaces Spring AI's default transport bean, which backs off when one exists.
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "spring.ai.mcp.server", name = "stdio", havingValue = "true")
+    public McpServerTransportProviderBase movebankStdioTransport(
+            @Qualifier("mcpServerObjectMapper") ObjectMapper mcpServerObjectMapper) {
+        return new StdioTransport(new JacksonMcpJsonMapper(mcpServerObjectMapper));
     }
 
     @Bean
