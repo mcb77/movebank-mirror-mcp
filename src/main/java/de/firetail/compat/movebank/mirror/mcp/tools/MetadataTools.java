@@ -59,7 +59,7 @@ public class MetadataTools {
         return overview(index.snapshot());
     }
 
-    static final String IMPLAUSIBLE_YEAR = "implausible (before " + Derive.FIRST_PLAUSIBLE_YEAR + " or future)";
+    static final String IMPLAUSIBLE_YEAR = CrossStudyTools.IMPLAUSIBLE; // before 1980 or in the future
 
     static Map<String, Object> overview(MetadataIndex.Snapshot snap) {
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
@@ -82,12 +82,12 @@ public class MetadataTools {
                 locatedSum += st.nDeployedLocations();
                 studiesWithLocated++;
             }
-            String year = st.firstTimestamp() == null ? "unknown"
+            String year = st.firstTimestamp() == null ? CrossStudyTools.NOT_RECORDED
                     : Derive.plausibleTimestamp(st.firstTimestamp(), today) ? st.firstTimestamp().substring(0, 4)
                     : IMPLAUSIBLE_YEAR;
             perYear.merge(year, 1L, Long::sum);
             for (String s : st.sensorTypes()) sensors.merge(s, 1L, Long::sum);
-            licenses.merge(st.licenseType() == null ? "unknown" : st.licenseType(), 1L, Long::sum);
+            licenses.merge(st.licenseType() == null ? CrossStudyTools.NOT_RECORDED : CatalogTools.licenseKey(st.licenseType()), 1L, Long::sum);
 
             Set<String> taxaInStudy = new HashSet<>();
             for (Individual i : si.individuals()) {

@@ -30,7 +30,7 @@ files for you to analyze in polars / pandas / R.
 
 ---
 
-## The 9 tools
+## The 11 tools
 
 | Tool                          | Purpose                                                            |
 |-------------------------------|--------------------------------------------------------------------|
@@ -39,6 +39,8 @@ files for you to analyze in polars / pandas / R.
 | `search(query)`               | Words matched in name, taxa, PI, objective, citation, study sites, individuals' names |
 | `get_study(study_id)`         | Full metadata for one study                                        |
 | `list_entities(study_id, type, ...)` | individuals / deployments / tags / sensors, with filters (sex, taxon, fate, time window) |
+| `find_individuals(...)`       | Animals across all studies: taxon, sex, life stage, fate, time window, near a tagging/death/birth site, events, span, kinship notes, tag mass ratio |
+| `count_by(entity, group_by, ...)` | Studies, individuals, deployments or tags counted by one or two dimensions (taxon, fate, manufacturer, year, ...) |
 | `list_sensor_types()`         | Global sensor-type catalog                                         |
 | `summarize_events(...)`       | Row count, columns, extent, head/tail preview — *call before download* |
 | `query_events(..., aggregation)` | Bounded aggregations returning scalars / small tables          |
@@ -54,7 +56,9 @@ Sparse fields are derived with stated rules, which the tool descriptions
 repeat: for example an animal's *fate* is `dead`, `dead_unclear`,
 `other_end` or `unrecorded`, never "alive", because no Movebank field records
 that; and Movebank's event counts cover located events only, not
-acceleration data.
+acceleration data. Results that depend on a sparse field say how much they
+could not evaluate (`excluded_not_evaluable`, `without_sort_value`, a
+"not recorded" group), so an answer never looks more complete than it is.
 
 Three design rules: summaries by default, files on request (most Movebank
 data is too big for an LLM's context); every number in an answer comes from

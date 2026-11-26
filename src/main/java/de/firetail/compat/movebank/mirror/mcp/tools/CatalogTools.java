@@ -63,9 +63,10 @@ public class CatalogTools {
               studies, and many deployments have no location at all: near_coverage counts, over
               all studies that passed the other filters, the deployments and studies a near search
               cannot see. Mention it when it is large.
-            - years and sort=first/last use only plausible timestamps (1980 to today); studies
-              without them are left out of a years filter and counted; rows with an implausible
-              range say implausible_time_range.
+            - years and sort=first/last use only plausible timestamps (1980 to today). A years filter
+              needs both ends plausible; other studies are left out and counted
+              (excluded_without_plausible_time_range); rows with an implausible range say
+              implausible_time_range.
             - An unknown sensor_type or license_type is an error listing the valid values.
             - located_events counts located events within deployments only (Movebank's count), not
               acceleration or other non-location data.
@@ -121,12 +122,11 @@ public class CatalogTools {
             }
             if (lic != null && !lic.equals(licenseKey(s.licenseType()))) continue;
             if (years_ != null) {
-                Integer y0 = year(plausible(s.firstTimestamp(), today)), y1 = year(plausible(s.lastTimestamp(), today));
-                if (y0 == null && y1 == null) {
+                Integer from = year(plausible(s.firstTimestamp(), today)), to = year(plausible(s.lastTimestamp(), today));
+                if (from == null || to == null) { // a range needs both ends plausible
                     withoutTimeRange++;
                     continue;
                 }
-                int from = y0 != null ? y0 : y1, to = y1 != null ? y1 : y0;
                 if (to < years_[0] || from > years_[1]) continue;
             }
             Map<String, Object> nearHit = null;
@@ -408,7 +408,8 @@ public class CatalogTools {
             ended "dead"/"dead/fall-off"; dead_unclear = mortality type "unknown" only; other_end =
             another end type; unrecorded = nothing recorded, which does NOT mean alive.
             A deployment carries the animal's mortality only if it is the animal's latest one.
-            time_window and sort=first/last use only plausible timestamps (1980 to today).""")
+            time_window and sort=first/last use only plausible timestamps (1980 to today); a
+            time_window needs both ends plausible, others are left out and counted.""")
     public Map<String, Object> list_entities(
             @ToolParam(description = "Numeric Movebank study id.")
             long study_id,
@@ -512,15 +513,15 @@ public class CatalogTools {
 
     /**
      * True when first..last overlaps the window {from, to} (Movebank-format prefixes; 'to' includes
-     * everything that starts with it). A missing side takes the other's value; with neither, false and
-     * counted.
+     * everything that starts with it). A range needs both ends: with either missing (or implausible, so
+     * passed in as null), false and counted.
      */
     static boolean overlaps(String first, String last, String[] window, long[] withoutTimestamps) {
-        if (first == null && last == null) {
+        if (first == null || last == null) {
             withoutTimestamps[0]++;
             return false;
         }
-        String a = first != null ? first : last, b = last != null ? last : first;
+        String a = first, b = last;
         boolean afterFrom = window[0] == null || b.compareTo(window[0]) >= 0;
         boolean beforeTo = window[1] == null || a.compareTo(window[1]) <= 0 || a.startsWith(window[1]);
         return afterFrom && beforeTo;
@@ -627,15 +628,15 @@ public class CatalogTools {
         return ts != null && Derive.plausibleTimestamp(ts, today) ? ts : null;
     }
 
-    private static String lower(String s) {
+    static String lower(String s) {
         return s == null || s.isBlank() ? null : s.trim().toLowerCase(Locale.ROOT);
     }
 
-    private static boolean contains(String haystack, String lowerNeedle) {
+    static boolean contains(String haystack, String lowerNeedle) {
         return haystack != null && haystack.toLowerCase(Locale.ROOT).contains(lowerNeedle);
     }
 
-    private static boolean anyContains(Collection<String> haystacks, String lowerNeedle) {
+    static boolean anyContains(Collection<String> haystacks, String lowerNeedle) {
         for (String h : haystacks) if (contains(h, lowerNeedle)) return true;
         return false;
     }
@@ -644,7 +645,7 @@ public class CatalogTools {
         return l == null ? 0 : l;
     }
 
-    private static Integer year(String ts) {
+    static Integer year(String ts) {
         if (ts == null || ts.length() < 4 || !ts.substring(0, 4).matches("\\d{4}")) return null;
         return Integer.parseInt(ts.substring(0, 4));
     }
